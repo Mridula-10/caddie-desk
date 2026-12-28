@@ -63,7 +63,8 @@ class Answer(BaseModel):
     layer: str | None = None
     sources: list[Source] = []
     sql: str | None = None
-    cached: bool = False
+    cached: bool = False       
+    conflict: bool = False   
     ms: int
 
 
@@ -105,7 +106,7 @@ def to_response(question, r, ms):
         "sources": [{"n": s["n"], "course": s["course"], "doc_type": s["doc_type"],
                      "heading": s.get("heading"), "origin": s.get("origin"),
                      "url": s.get("url")} for s in r.get("sources", [])],
-        "sql": r.get("sql"), "cached": False, "ms": ms,
+        "sql": r.get("sql"), "cached": False, "ms": ms, "conflict": bool(r.get("conflict")),
     }
 
 

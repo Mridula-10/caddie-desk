@@ -40,6 +40,7 @@ MSG_LIVE = ("I don't have live information such as today's tee-time availability
             "weather forecasts. Please contact the course directly for that.")
 MSG_NOT_FOUND = ("I couldn't find that in the course information I have, so I won't guess. "
                  "Please contact the course directly.")
+CONFLICT = re.compile(r"\b(disagree|conflict|inconsistent|differ)\w*", re.IGNORECASE)
 
 GROUP_MAX = 12          # at most this many courses searched one by one in group mode
 GROUP_POOL = 10         # candidates per course for the reranker
@@ -162,7 +163,7 @@ def answer(question, k=5, log=True, sql_result=None, route="rag"):
     has_sql = bool(sql_result and not sql_result.get("error") and sql_result.get("rows"))
     out = {"question": question, "route": route, "answer": None, "refused": False,
            "layer": None, "reason": None, "course": None, "top_score": None,
-           "sql": sql_result["sql"] if has_sql else None, "sql_cited": False, "group": False,
+           "sql": sql_result["sql"] if has_sql else None, "sql_cited": False, "group": False,"conflict": False,
            "sources": [], "retrieved": [], "dropped": [], "ms": {}}
 
     def finish():
@@ -253,6 +254,7 @@ def answer(question, k=5, log=True, sql_result=None, route="rag"):
         out["draft"] = text
         return refuse("cite", f"invalid citations {cited or '(none)'}", MSG_NOT_FOUND)
 
+    out["conflict"] = bool(CONFLICT.search(text)) 
     out["answer"] = text
     out["sql_cited"] = has_sql and "[SQL]" in text.upper()
     out["sources"] = [s for s in out["retrieved"] if s["n"] in cited]

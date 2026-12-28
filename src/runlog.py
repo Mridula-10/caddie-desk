@@ -1,4 +1,4 @@
-"""Step 12-2 / 13-4: save every question and answer in run_log."""
+"""Step 12-2 / 13-4 / feature 1A: save every question and answer in run_log."""
 import hashlib
 import json
 import os
@@ -21,13 +21,13 @@ def log_run(r, system_prompt):
         row = conn.execute("""
             INSERT INTO run_log (question, route, sql_text, chunk_ids, cited_chunk_ids, answer,
                                  refused, refusal_layer, refusal_reason, top_score, latency_ms,
-                                 model, config_hash)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                 model, config_hash, conflict)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING run_id
         """, (r["question"], r.get("route", "rag"), r.get("sql"),
               [s["chunk_id"] for s in r.get("retrieved", [])],
               [s["chunk_id"] for s in r.get("sources", [])],
               r["answer"], r["refused"], r.get("layer"), r.get("reason"), r.get("top_score"),
               r["ms"].get("total"), os.environ.get("LLM_MODEL"),
-              config_hash(system_prompt))).fetchone()
+              config_hash(system_prompt), bool(r.get("conflict")))).fetchone()
     return row[0]
