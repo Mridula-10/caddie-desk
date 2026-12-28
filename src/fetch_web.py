@@ -22,7 +22,7 @@ from lxml import html as lxml_html
 
 from src.db import connect
 
-USER_AGENT = "CaddieDeskBot/0.1 (student project; contact: bmridula.10@gmail.com)"
+USER_AGENT = "CaddieDeskBot/0.1 (student project; https://github.com/Mridula-10)"
 PAUSE = 2.0                # seconds between requests
 MAX_PAGES = 5              # per course, including the homepage
 MIN_CHARS = 300            # ignore pages with almost no text
