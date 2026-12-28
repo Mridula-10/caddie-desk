@@ -6,7 +6,7 @@
 - Most chunks = one ## section, so the 250-token limit is rarely reached.
 - v2: normalized Unicode hyphens/spaces (the LLM wrote "no‑show" with U+2011)
   and put the heading into the chunk text. Found by the golden-set checker.
-- v2: 300 documents -> 1590 chunks (min 41 / max 251 / avg 82 tokens)
+- v2: 300 documents -> 1641 chunks (min 40 / max 255 / avg 78 tokens)
 
 ## Search sanity (Step 7)
 - Nonsense question ("how do I bake a chocolate cake"): top score 0.491
