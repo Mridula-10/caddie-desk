@@ -6,3 +6,4 @@ __pycache__/
 models/
 *.logNew-Item src\__init__.py -Force
 *.gz
+data/raw/
