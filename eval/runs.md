@@ -6,3 +6,8 @@
 |---|---|---|---|---|---|---|
 | keyword only (+course name in index, v3) | 0.53 | 0.71 | 0.31 | 73 | 1641 | 17 |
 | keyword only (+course name in index, v3) | 0.53 | 0.71 | 0.31 | 64 | 1641 | 17 |
+| vector only (+exact Qs) | 0.73 | 0.77 | 0.67 | 248 | 1641 | 22 |
+| keyword only (+exact Qs) | 0.59 | 0.77 | 0.38 | 64 | 1641 | 22 |
+| RRF hybrid (+exact Qs) | 0.82 | 0.95 | 0.65 | 177 | 1641 | 22 |
+| vector + course filter (+exact Qs) | 0.77 | 0.82 | 0.71 | 155 | 1641 | 22 |
+| RRF hybrid + course filter (+exact Qs) | 0.91 | 0.95 | 0.84 | 165 | 1641 | 22 |

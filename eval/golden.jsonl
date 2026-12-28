@@ -58,3 +58,8 @@
 {"id": "R08", "route": "refuse", "split": "holdout", "question": "How do I bake a chocolate cake?", "check_terms": ["chocolate"]}
 {"id": "R09", "route": "refuse", "split": "tune", "question": "How many rounds were played at Aliante last month?", "check_terms": ["rounds played"]}
 {"id": "R10", "route": "refuse", "split": "holdout", "question": "What is the green fee at Pebble Beach?", "check_terms": ["Pebble Beach"]}
+{"id": "E01", "route": "rag", "split": "tune", "question": "Which course charges a $150 group administration fee?", "gold": [{"course": "Canyon Lakes", "doc_type": "booking_policy", "phrase": "150 group administration"}]}
+{"id": "E02", "route": "rag", "split": "tune", "question": "Where does a caddy-assisted cart cost $40 per round?", "gold": [{"course": "Canyon Lakes", "doc_type": "rate_card", "phrase": "$40 per cart"}]}
+{"id": "E03", "route": "rag", "split": "tune", "question": "Which course charges $7 per cart for a 9-hole replay?", "gold": [{"course": "Carson Valley", "doc_type": "cart_policy", "phrase": "9-hole replay"}]}
+{"id": "E04", "route": "rag", "split": "tune", "question": "At which course must carts travel clockwise around the course?", "gold": [{"course": "Anthem Golf & Country", "doc_type": "cart_policy", "phrase": "clockwise"}]}
+{"id": "E05", "route": "rag", "split": "tune", "question": "Which course requires drivers to engage a hand-brake when the cart is stationary?", "gold": [{"course": "Airways", "doc_type": "cart_policy", "phrase": "hand-brake"}]}

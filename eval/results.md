@@ -66,3 +66,21 @@ Step 10 conclusions:
   vector + course filter 0.94 -> 1.00 recall@5, hybrid + course filter MRR 0.88 -> 0.93.
 - The tune set is now saturated (1.00) and we have tuned against it, so the holdout
   (Step 14) is the honest test.
+
+## Retrieval, Step 10-3 (+5 exact-string questions, 22 tune questions)
+
+| Config | recall@5 | recall@10 | MRR |
+|---|---|---|---|
+| vector only | 0.73 | 0.77 | 0.67 |
+| keyword only | 0.59 | 0.77 | 0.38 |
+| RRF hybrid | 0.82 | 0.95 | 0.65 |
+| vector + course filter | 0.77 | 0.82 | 0.71 |
+| RRF hybrid + course filter | 0.91 | 0.95 | 0.84 |
+
+Step 10-3 conclusions:
+- With exact-string questions in the set, hybrid beats both single retrievers
+  (the PDF's claim, invisible on paraphrase-only questions). Vector missed all 5.
+- Keyword failures (E04 clockwise, P01 Badlands) come from ts_rank_cd having no IDF:
+  rare, decisive words count the same as common ones like "course" or "cart".
+- E01: keyword found the $150 chunk but vector did not; equal-weight RRF prefers
+  chunks both retrievers rank medium over a chunk only one ranks high.
