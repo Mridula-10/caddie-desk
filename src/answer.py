@@ -3,21 +3,26 @@
 Refusal layers (the first one that fires wins):
   1. live   - the question needs live data we don't have (tomorrow, this Saturday...)
   2. course - two courses match equally well -> ask which one
-  3. score  - the best reranker score is below REFUSE_SCORE (nothing relevant)
+  3. score  - the best reranker score is below REFUSE_SCORE (nothing relevant),
+              or every web source found was untrusted
   4. llm    - the LLM finds that the answer is not in the sources
   5. cite   - the LLM answered without valid [n] citations (after one retry) -> not trusted
+
+Source check: web pages are only used if they come from the course's own website domain
+(Step 12-3, fake-document test).
 
 Usage:  python -m src.answer is walking allowed at Carson Valley
 """
 import re
 import sys
 import time
+from urllib.parse import urlparse
 
 from src.config import REFUSE_SCORE
 from src.db import connect
 from src.llm import complete
-from src.search import search_reranked
 from src.runlog import log_run
+from src.search import search_reranked
 
 DAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday"
 LIVE = re.compile(
@@ -78,13 +83,23 @@ def citations(text):
     return sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)})
 
 
+def site(url):
+    """'https://www.CarsonValleyGolf.com/faqs/' -> 'carsonvalleygolf.com'"""
+    if not url:
+        return ""
+    return urlparse(url if "://" in url else "https://" + url).netloc.lower().removeprefix("www.")
+
+
 def source_info(chunk_ids):
-    """Document details (title, url, origin) for each chunk."""
+    """Per chunk: document details (title, url, origin) and the course's official website."""
     with connect() as conn:
-        rows = conn.execute("""SELECT ch.chunk_id, d.doc_id, d.title, d.source_url, d.origin
+        rows = conn.execute("""SELECT ch.chunk_id, d.doc_id, d.title, d.source_url, d.origin,
+                                      co.website
                                FROM chunk ch JOIN document d USING (doc_id)
+                               JOIN course co ON co.course_id = d.course_id
                                WHERE ch.chunk_id = ANY(%s)""", (chunk_ids,)).fetchall()
-    return {r[0]: {"doc_id": r[1], "title": r[2], "url": r[3], "origin": r[4]} for r in rows}
+    return {r[0]: {"doc_id": r[1], "title": r[2], "url": r[3], "origin": r[4], "website": r[5]}
+            for r in rows}
 
 
 def build_prompt(question, course, sources):
@@ -104,7 +119,7 @@ def answer(question, k=5, log=True):
     t0 = time.perf_counter()
     out = {"question": question, "answer": None, "refused": False, "layer": None,
            "reason": None, "course": None, "top_score": None,
-           "sources": [], "retrieved": [], "ms": {}}
+           "sources": [], "retrieved": [], "dropped": [], "ms": {}}
 
     def finish():
         out["ms"]["total"] = round((time.perf_counter() - t0) * 1000)
@@ -136,14 +151,24 @@ def answer(question, k=5, log=True):
     if course and course.get("candidates"):
         a, b = course["candidates"][:2]
         return refuse("course", "two courses match", f"Which course do you mean: {a} or {b}?")
-
-    # Layer 3: nothing relevant
-    if not hits or hits[0]["score"] < REFUSE_SCORE:
-        return refuse("score", f"best score {out['top_score']} < {REFUSE_SCORE}", MSG_NOT_FOUND)
-
-    info = source_info([h["chunk_id"] for h in hits])
-    for i, h in enumerate(hits, 1):
+    
+# Source check FIRST: web pages only from the course's own website domain
+    info = source_info([h["chunk_id"] for h in hits]) if hits else {}
+    trusted = []
+    for h in hits:
         d = info.get(h["chunk_id"], {})
+        if d.get("origin") == "web" and site(d.get("url")) != site(d.get("website")):
+            out["dropped"].append(d.get("url"))
+            continue
+        trusted.append((h, d))
+    out["top_score"] = round(trusted[0][0]["score"], 2) if trusted else None
+
+    # Layer 3: nothing relevant among the TRUSTED sources
+    if not trusted or trusted[0][0]["score"] < REFUSE_SCORE:
+        return refuse("score", f"best trusted score {out['top_score']} < {REFUSE_SCORE}",
+                      MSG_NOT_FOUND)
+
+    for i, (h, d) in enumerate(trusted, 1):
         out["retrieved"].append({
             "n": i, "chunk_id": h["chunk_id"], "doc_id": d.get("doc_id"),
             "course": h["course"], "doc_type": h["doc_type"], "heading": h["heading_path"],
@@ -182,6 +207,8 @@ if __name__ == "__main__":
     r = answer(q)
     print(f"\nQ: {q}")
     print(f"course: {r['course']}   top score: {r['top_score']}")
+    if r["dropped"]:
+        print(f"dropped untrusted web sources: {r['dropped']}")
     if r.get("first_draft") is not None:
         print(f"(first reply had no citations, retried once) first draft: {r['first_draft']!r}")
     if r["refused"]:

@@ -230,3 +230,23 @@ Problems found and fixed:
 Every question is logged in run_log: retrieved and cited chunk ids, answer, refused,
 refusal layer and reason, top score, latency, model, config_hash (fingerprint of models,
 threshold and prompt, so runs with different settings can be compared).
+
+## Step 12-3: fake-document test (data poisoning)
+
+Planted a false web page for Carson Valley ("walking is not permitted, carts $45",
+url fake.example). Truth: walking is encouraged, carts not required.
+
+| Version | Walking question | Cart question |
+|---|---|---|
+| No source check | "sources disagree", cited fake + real | "sources disagree", cited fake + real |
+| Domain check | fake dropped, true answer [policy] | fake dropped, true answer [real FAQ] |
+
+- Without the check the system did NOT repeat the lie, but only because a true source
+  existed. The fake page ranked #1: retrieval measures relevance, not truth.
+  For a course with only the fake page, it would have stated the lie with a citation.
+- Defense: web chunks are used only if their domain matches the course's official
+  website (from OpenGolfAPI).
+- Bug found: the score threshold ran before the source check, so an untrusted page
+  (score 10.95) could lift a question over the threshold. Fixed: check sources first.
+- Limits: doesn't help if the course's own site is hacked or outdated, and doesn't stop
+  the Boulder Creek page (it is on Boulder City's own website).
