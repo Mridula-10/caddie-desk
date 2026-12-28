@@ -1,8 +1,10 @@
-"""Step 9: measure retrieval on the TUNE split's policy questions.
+"""Steps 9-10: measure retrieval on the TUNE split's policy questions.
 
 Usage:
-    python -m eval.run_eval --label "vector only, 250/50"
-    python -m eval.run_eval --label "vector, NO query prefix" --no-prefix
+    python -m eval.run_eval --mode vector --no-course --label "vector only"
+    python -m eval.run_eval --mode keyword --no-course --label "keyword only"
+    python -m eval.run_eval --mode hybrid --no-course --label "RRF hybrid"
+    python -m eval.run_eval --mode hybrid --label "RRF hybrid + course filter"
 """
 import argparse
 import json
@@ -13,7 +15,7 @@ from statistics import mean
 from eval.metrics import mrr, recall_at_k
 from src.db import connect
 from src.embed import embed_query
-from src.search import vector_search
+from src.search import MODES, search
 
 GOLDEN = Path("eval/golden.jsonl")
 RESULTS = Path("eval/results.md")
@@ -35,8 +37,12 @@ def relevant_ids(cur, gold):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--label", default="vector only")
+    ap.add_argument("--label", required=True)
+    ap.add_argument("--mode", default="vector", choices=list(MODES))
+    ap.add_argument("--no-course", action="store_true", help="do not filter by course")
     ap.add_argument("--no-prefix", action="store_true")
+    ap.add_argument("--hnsw-filter", action="store_true",
+                    help="filter by course but keep using the HNSW index (shows overfiltering)")
     ap.add_argument("--split", default="tune")
     args = ap.parse_args()
 
@@ -44,21 +50,25 @@ def main():
     qs = [q for q in rows if q["route"] == "rag" and q["split"] == args.split]
 
     embed_query("warm up")                       # load the model before timing
-    r5, r10, rr, lat, failures = [], [], [], [], []
+    r5, r10, rr, lat, failures, short = [], [], [], [], [], 0
     with connect() as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM chunk")
         n_chunks = cur.fetchone()[0]
         for q in qs:
             rel = relevant_ids(cur, q["gold"])
             t0 = time.perf_counter()
-            hits = vector_search(q["question"], k=10, prefix=not args.no_prefix)
+            hits, course = search(q["question"], k=10, mode=args.mode,
+                                  use_course=not args.no_course,
+                                  prefix=not args.no_prefix,
+                                  exact=not args.hnsw_filter)
             lat.append((time.perf_counter() - t0) * 1000)
+            short += len(hits) < 10
             ids = [h["chunk_id"] for h in hits]
             r5.append(recall_at_k(ids, rel, 5))
             r10.append(recall_at_k(ids, rel, 10))
             rr.append(mrr(ids, rel))
             if r5[-1] == 0:
-                failures.append((q, hits[:3]))
+                failures.append((q, course, hits[:3]))
 
     p95 = sorted(lat)[max(0, round(0.95 * len(lat)) - 1)]
     print(f"\n{args.label}  ({len(qs)} questions, {n_chunks} chunks)")
@@ -66,13 +76,16 @@ def main():
     print(f"  recall@10 {mean(r10):.2f}")
     print(f"  MRR       {mean(rr):.2f}")
     print(f"  p95       {p95:.0f} ms")
+    print(f"  questions that got fewer than 10 results: {short}")
 
     print(f"\nFAILURES (correct chunk not in top 5): {len(failures)}")
-    for q, top in failures:
+    for q, course, top in failures:
         print(f"\n  {q['id']}: {q['question']}")
         print(f"     expected: {q['gold']}")
+        print(f"     course resolved: {course['name'] if course else '(no filter)'}")
         for h in top:
-            print(f"     got: {h['score']:.3f}  {h['course'][:30]} | {h['doc_type']} | {h['heading_path'][:40]}")
+            print(f"     got: {float(h['score']):.3f}  {h['course'][:30]} | {h['doc_type']} | "
+                  f"{(h['heading_path'] or '')[:40]}")
 
     text = RESULTS.read_text(encoding="utf-8") if RESULTS.exists() else "# Results\n"
     if "## Retrieval" not in text:

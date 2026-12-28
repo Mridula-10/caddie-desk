@@ -35,4 +35,8 @@ Prefix conclusion:
 - recall@5 equal; MRR 0.85 with prefix vs 0.89 without: about one question moving
   from rank 2 to rank 1, within noise for n=17. Keep the prefix (the model's documented usage).
 
-Reproducibility: the 250/50 repeat matched the baseline exactly (0.94 / 0.94 / 0.85).
+Reproducibility: the 250/50 repeat matched the baseline exactly (0.94 / 0.94 / 0.85).| vector only (step 10 rerun) | 0.94 | 0.94 | 0.85 | 93 | 1641 | 17 |
+| keyword only | 0.12 | 0.18 | 0.09 | 107 | 1641 | 17 |
+| RRF hybrid | 0.41 | 0.53 | 0.29 | 111 | 1641 | 17 |
+| vector + course filter | 0.94 | 1.00 | 0.90 | 149 | 1641 | 17 |
+| RRF hybrid + course filter | 0.94 | 1.00 | 0.88 | 159 | 1641 | 17 |
