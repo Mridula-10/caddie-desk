@@ -1,25 +1,49 @@
 """Step 13-4: the front door. Route each question to SQL, documents (RAG) or both.
 
+Security: every question first passes the input guard (OWASP LLM01/LLM06/LLM08).
+
 Usage:  python -m src.ask Which Arizona course has the highest slope rating
 """
 import sys
 import time
 
 from src.answer import LIVE, answer
+from src.input_guard import MESSAGES, check_input
 from src.router import route_question
 from src.runlog import log_run
 from src.text_to_sql import SYSTEM_EXPLAIN, SYSTEM_SQL, answer_sql, ask_sql
 
 
+def blocked(question, reason, t0, log=True):
+    """Answer for a question stopped by the input guard (no AI call is made)."""
+    ms = round((time.perf_counter() - t0) * 1000)
+    r = {"question": question, "route": "blocked", "sql": None,
+         "columns": [], "rows": [], "answer": MESSAGES[reason],
+         "refused": True, "layer": "input", "reason": reason, "course": None,
+         "top_score": None, "sources": [], "retrieved": [], "dropped": [],
+         "ms": {"total": ms, "all": ms}, "router_choice": "blocked"}
+    if log:
+        try:
+            r["run_id"] = log_run(r, "input_guard")
+        except Exception as e:
+            print(f"(warning: could not write run_log: {e})")
+    return r
+
+
 def ask(question, log=True):
     t0 = time.perf_counter()
+
+    question, reason = check_input(question)        # layer 0: the input guard
+    if reason:
+        return blocked(question, reason, t0, log=log)
+
     if LIVE.search(question):
         return answer(question, log=log)            # refused by the live layer (and logged)
 
     route, route_ms = route_question(question)
 
     if route == "hybrid":
-                r = answer(question, log=log, sql_result=ask_sql(question, facts_only=True),
+        r = answer(question, log=log, sql_result=ask_sql(question, facts_only=True),
                    route="hybrid")
     elif route == "sql":
         s = answer_sql(question)
