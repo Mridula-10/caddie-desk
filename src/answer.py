@@ -1,0 +1,195 @@
+"""Step 12: answer a question from the documents, with citations - or refuse honestly.
+
+Refusal layers (the first one that fires wins):
+  1. live   - the question needs live data we don't have (tomorrow, this Saturday...)
+  2. course - two courses match equally well -> ask which one
+  3. score  - the best reranker score is below REFUSE_SCORE (nothing relevant)
+  4. llm    - the LLM finds that the answer is not in the sources
+  5. cite   - the LLM answered without valid [n] citations (after one retry) -> not trusted
+
+Usage:  python -m src.answer is walking allowed at Carson Valley
+"""
+import re
+import sys
+import time
+
+from src.config import REFUSE_SCORE
+from src.db import connect
+from src.llm import complete
+from src.search import search_reranked
+from src.runlog import log_run
+
+DAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+LIVE = re.compile(
+    r"\b(today|tonight|tomorrow|yesterday|right now|currently|forecast"
+    rf"|this (morning|afternoon|evening|week|weekend|{DAYS})"
+    rf"|next (week|weekend|{DAYS})"
+    r"|last (week|month|year)"
+    r"|(available|open|free) tee times?)\b",
+    re.IGNORECASE)
+
+MSG_LIVE = ("I don't have live information such as today's tee-time availability or "
+            "weather forecasts. Please contact the course directly for that.")
+MSG_NOT_FOUND = ("I couldn't find that in the course information I have, so I won't guess. "
+                 "Please contact the course directly.")
+
+SYSTEM = """You are Caddie Desk, a helpdesk for golf courses. Answer ONLY from the numbered sources.
+
+Rules:
+1. End every sentence that states a fact with its source number in plain square
+   brackets, like [1] or [2][3].
+2. Use only facts written in the sources. Never guess and never use outside knowledge.
+3. Use the exact names the sources use. If the question asks about something the sources
+   do not name, start with "The sources don't list a <thing asked about>." Then you may
+   give the closest item the sources DO list, under the source's own name.
+   Never present a different item as the thing that was asked about.
+4. If the sources contain nothing useful for the question, reply with exactly one line:
+   REFUSE: <what information is missing>
+5. If two sources disagree, say clearly that they disagree and cite both.
+   "website" sources come from the course's own website; "policy document" sources are
+   the course's written policies.
+6. Keep it short: 1 to 4 sentences. Copy prices and numbers exactly as written.
+
+Example of rule 3 (a made-up course):
+Question: Is there a military discount?
+Source [1]: "First-responder rate: 20% off with valid ID."
+Good answer: The sources don't list a military discount [1]. They do list a
+first-responder rate of 20% off with valid ID [1].
+Bad answer: The military discount is 20% off [1]."""
+
+RETRY_NOTE = ("\n\nIMPORTANT: your previous reply had no source numbers. Reply again, ending "
+              "every factual sentence with its source number in square brackets, like [1].")
+
+BRACKETS = re.compile(r"[\[【［]([^\]】］\n]{1,30})[\]】］]")
+
+
+def normalize_citations(text):
+    """Turn citation styles like 【1】, ［2］, [^3], [1, 2] or 【1†L3】 into [1][2]."""
+    def fix(m):
+        inner = m.group(1).split("†")[0]
+        if not re.fullmatch(r"\s*(\^|source\s*)?\d+(\s*[,;]\s*(\^|source\s*)?\d+)*\s*",
+                            inner, re.IGNORECASE):
+            return m.group(0)                      # not a citation, e.g. [a link]
+        return "".join(f"[{n}]" for n in re.findall(r"\d+", inner))
+    return BRACKETS.sub(fix, text)
+
+
+def citations(text):
+    return sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)})
+
+
+def source_info(chunk_ids):
+    """Document details (title, url, origin) for each chunk."""
+    with connect() as conn:
+        rows = conn.execute("""SELECT ch.chunk_id, d.doc_id, d.title, d.source_url, d.origin
+                               FROM chunk ch JOIN document d USING (doc_id)
+                               WHERE ch.chunk_id = ANY(%s)""", (chunk_ids,)).fetchall()
+    return {r[0]: {"doc_id": r[1], "title": r[2], "url": r[3], "origin": r[4]} for r in rows}
+
+
+def build_prompt(question, course, sources):
+    parts = [f"Question: {question}",
+             f"Course: {course or 'not specified'}",
+             "",
+             "Sources:"]
+    for s in sources:
+        kind = "website" if s["origin"] == "web" else "policy document"
+        parts.append(f"[{s['n']}] {s['course']} | {s['doc_type'].replace('_', ' ')} | {kind}")
+        parts.append(s["text"])
+        parts.append("")
+    return "\n".join(parts)
+
+
+def answer(question, k=5, log=True):
+    t0 = time.perf_counter()
+    out = {"question": question, "answer": None, "refused": False, "layer": None,
+           "reason": None, "course": None, "top_score": None,
+           "sources": [], "retrieved": [], "ms": {}}
+
+    def finish():
+        out["ms"]["total"] = round((time.perf_counter() - t0) * 1000)
+        if log:
+            try:
+                out["run_id"] = log_run(out, SYSTEM)
+            except Exception as e:           # logging must never break answering
+                print(f"(warning: could not write run_log: {e})")
+        return out
+
+    def refuse(layer, reason, message):
+        out.update(refused=True, layer=layer, reason=reason, answer=message)
+        return finish()
+
+    # Layer 1: live data
+    m = LIVE.search(question)
+    if m:
+        return refuse("live", f"needs live data ('{m.group(0)}')", MSG_LIVE)
+
+    # Search + rerank
+    t = time.perf_counter()
+    hits, course = search_reranked(question, k=k)
+    out["ms"]["retrieve"] = round((time.perf_counter() - t) * 1000)
+    out["course"] = course["name"] if course else None
+    if hits:
+        out["top_score"] = round(hits[0]["score"], 2)
+
+    # Layer 2: ambiguous course
+    if course and course.get("candidates"):
+        a, b = course["candidates"][:2]
+        return refuse("course", "two courses match", f"Which course do you mean: {a} or {b}?")
+
+    # Layer 3: nothing relevant
+    if not hits or hits[0]["score"] < REFUSE_SCORE:
+        return refuse("score", f"best score {out['top_score']} < {REFUSE_SCORE}", MSG_NOT_FOUND)
+
+    info = source_info([h["chunk_id"] for h in hits])
+    for i, h in enumerate(hits, 1):
+        d = info.get(h["chunk_id"], {})
+        out["retrieved"].append({
+            "n": i, "chunk_id": h["chunk_id"], "doc_id": d.get("doc_id"),
+            "course": h["course"], "doc_type": h["doc_type"], "heading": h["heading_path"],
+            "origin": d.get("origin"), "title": d.get("title"), "url": d.get("url"),
+            "score": round(h["score"], 2), "text": h["text"]})
+
+    # The LLM writes the answer (one retry if it forgets the citations)
+    prompt = build_prompt(question, out["course"], out["retrieved"])
+    t = time.perf_counter()
+    text = normalize_citations((complete(SYSTEM, prompt) or "").strip())
+    if not text.upper().startswith("REFUSE") and not citations(text):
+        out["first_draft"] = text
+        text = normalize_citations((complete(SYSTEM, prompt + RETRY_NOTE) or "").strip())
+    out["ms"]["llm"] = round((time.perf_counter() - t) * 1000)
+
+    # Layer 4: the LLM says the answer is not in the sources
+    if text.upper().startswith("REFUSE"):
+        reason = text.split(":", 1)[1].strip() if ":" in text else "not in the sources"
+        return refuse("llm", reason,
+                      f"The course information I have doesn't cover that ({reason}). "
+                      "Please contact the course directly.")
+
+    # Layer 5: every answer must cite real sources
+    cited = citations(text)
+    if not cited or any(n < 1 or n > len(out["retrieved"]) for n in cited):
+        out["draft"] = text
+        return refuse("cite", f"invalid citations {cited or '(none)'}", MSG_NOT_FOUND)
+
+    out["answer"] = text
+    out["sources"] = [s for s in out["retrieved"] if s["n"] in cited]
+    return finish()
+
+
+if __name__ == "__main__":
+    q = " ".join(sys.argv[1:])
+    r = answer(q)
+    print(f"\nQ: {q}")
+    print(f"course: {r['course']}   top score: {r['top_score']}")
+    if r.get("first_draft") is not None:
+        print(f"(first reply had no citations, retried once) first draft: {r['first_draft']!r}")
+    if r["refused"]:
+        print(f"REFUSED by layer '{r['layer']}': {r['reason']}")
+    if r.get("draft") is not None:
+        print(f"LLM draft was: {r['draft']!r}")
+    print(f"\n{r['answer']}\n")
+    for s in r["sources"]:
+        where = s["url"] if s["origin"] == "web" else "policy document"
+        print(f"  [{s['n']}] {s['course']} | {s['doc_type']} | {s['heading']} | {where}")
+    print(f"\ntimings (ms): {r['ms']}")

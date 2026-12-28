@@ -1,0 +1,33 @@
+"""Step 12-2: save every question and answer in run_log."""
+import hashlib
+import json
+import os
+
+from src.config import REFUSE_SCORE
+from src.db import connect
+from src.rerank import RERANK_MODEL
+
+
+def config_hash(system_prompt):
+    """A short fingerprint of the settings, so runs with different settings can be told apart."""
+    cfg = {"llm": os.environ.get("LLM_MODEL"), "embed": os.environ.get("EMBED_MODEL"),
+           "rerank": RERANK_MODEL, "refuse_score": REFUSE_SCORE, "prompt": system_prompt}
+    return hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def log_run(r, system_prompt, route="rag"):
+    """Insert one answer() result into run_log. Returns the new run_id."""
+    with connect() as conn:
+        row = conn.execute("""
+            INSERT INTO run_log (question, route, chunk_ids, cited_chunk_ids, answer, refused,
+                                 refusal_layer, refusal_reason, top_score, latency_ms,
+                                 model, config_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING run_id
+        """, (r["question"], route,
+              [s["chunk_id"] for s in r["retrieved"]],
+              [s["chunk_id"] for s in r["sources"]],
+              r["answer"], r["refused"], r["layer"], r["reason"], r["top_score"],
+              r["ms"].get("total"), os.environ.get("LLM_MODEL"),
+              config_hash(system_prompt))).fetchone()
+    return row[0]

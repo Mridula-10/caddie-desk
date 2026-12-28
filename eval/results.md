@@ -204,3 +204,29 @@ The groups overlap: a reranker measures RELEVANCE, not ANSWERABILITY.
 Chosen: REFUSE_SCORE = 1.8 -> refuses 2/7, 0/22 false refusals (E01 at 2.12, thin margin).
 The threshold is only the first refusal layer. Step 12 adds a live-data rule and an
 LLM check that the context actually contains the answer.
+
+## Step 12-1 / 12-2: answers with citations, refusal layers, run_log
+
+Pipeline: live-data rule -> search + rerank (top 5) -> ambiguous-course check ->
+score threshold (1.8) -> LLM answer with [n] citations -> citation check (1 retry).
+
+| Test | Result |
+|---|---|
+| Walking at Carson Valley | answered, cited the cart policy |
+| Junior rates at Boulder City | "sources disagree", cited policy doc + 2 web pages |
+| Twilight rate at Badlands (planted) | refused by the LLM layer |
+| Free tee times this Saturday | refused by the live-data rule |
+| Dress code at Augusta National | refused by score (0.27) |
+
+Problems found and fixed:
+- Correct answers were rejected: gpt-oss writes citations in its own style (e.g. 【1】),
+  which the [n] check didn't recognise -> normalise citation styles, retry once.
+- The LLM renamed "replay (afternoon) rate" as "twilight rate" despite a plain rule.
+  A worked example in the prompt fixed it. The example uses a made-up case
+  (military discount), NOT the test question, to avoid teaching to the test.
+- Boulder City's answer cited Boulder Creek's rates page (same city website).
+  Citations made the error visible; still to fix.
+
+Every question is logged in run_log: retrieved and cited chunk ids, answer, refused,
+refusal layer and reason, top score, latency, model, config_hash (fingerprint of models,
+threshold and prompt, so runs with different settings can be compared).
