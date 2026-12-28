@@ -1,5 +1,8 @@
-﻿.venv/
+﻿.env
+.venv/
 __pycache__/
-.env
+*.pyc
+.cache/
+models/
+*.logNew-Item src\__init__.py -Force
 *.gz
-data/

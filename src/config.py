@@ -1,0 +1,17 @@
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+DATABASE_URL = os.environ["DATABASE_URL"]
+GROQ_API_KEY = os.environ["GROQ_API_KEY"]
+LLM_BASE_URL = os.environ["LLM_BASE_URL"]
+LLM_MODEL    = os.environ["LLM_MODEL"]
+EMBED_MODEL  = os.environ["EMBED_MODEL"]
+EMBED_DIM    = int(os.environ["EMBED_DIM"])
+
+CHUNK_TOKENS   = 250
+CHUNK_OVERLAP  = 50
+TOP_K_RETRIEVE = 50
+TOP_K_CONTEXT  = 5
+RRF_K          = 60
