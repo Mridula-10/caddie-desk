@@ -204,23 +204,55 @@ def search(question, k=10, mode="hybrid", use_course=True, prefix=True, exact=Tr
                        rare_only=rare_only), course
 
 
+# ---------------- reranking (Step 11) ----------------
+def rerank_text(r):
+    """What the reranker reads: course + doc type, then the chunk (heading is in the text)."""
+    return f"{r['course']} - {r['doc_type'].replace('_', ' ')}\n{r['text']}"
+
+
+def search_reranked(question, k=5, pool=20, mode="hybrid", use_course=True, prefix=True,
+                    exact=True, rare_only=False):
+    """Search for `pool` candidates, let the reranker reorder them, keep the best k.
+    'score' becomes the reranker score (0..1); the old score is kept in 'search_score'."""
+    from src.rerank import rerank
+    rows, course = search(question, k=pool, mode=mode, use_course=use_course,
+                          prefix=prefix, exact=exact, rare_only=rare_only)
+    out = []
+    for r, s in rerank(question, rows, get_text=rerank_text, top=k):
+        r = dict(r)
+        r["search_score"] = r["score"]
+        r["score"] = s
+        out.append(r)
+    return out, course
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", default="vector", choices=list(MODES))
     ap.add_argument("--no-course", action="store_true")
     ap.add_argument("--rare-only", action="store_true",
                     help="keyword: drop common words (Step 10-3b experiment)")
+    ap.add_argument("--rerank", action="store_true",
+                    help="Step 11: rerank the top 50 and show the best 5")
     ap.add_argument("question", nargs="+")
     args = ap.parse_args()
     question = " ".join(args.question)
 
     embed_query("warm up")
+    if args.rerank:
+        from src.rerank import score
+        score("warm up", ["warm up"])
     print("keyword query:", build_tsquery(question, args.rare_only))
     t0 = time.perf_counter()
-    rows, course = search(question, mode=args.mode, use_course=not args.no_course,
-                          rare_only=args.rare_only)
+    if args.rerank:
+        rows, course = search_reranked(question, k=5, mode=args.mode,
+                                       use_course=not args.no_course,
+                                       rare_only=args.rare_only)
+    else:
+        rows, course = search(question, mode=args.mode, use_course=not args.no_course,
+                              rare_only=args.rare_only)
     ms = (time.perf_counter() - t0) * 1000
-    print(f"\nQ: {question}   [mode={args.mode}]")
+    print(f"\nQ: {question}   [mode={args.mode}{' + rerank' if args.rerank else ''}]")
     print(f"course: {course}\n")
     for r in rows:
         text = r["text"].replace("\n", " ")[:70]

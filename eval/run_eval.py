@@ -1,13 +1,12 @@
-"""Steps 9-10: measure retrieval on the TUNE split's policy questions.
+"""Steps 9-11: measure retrieval on the TUNE split's policy questions.
 
 Every run appends one row to eval/runs.md (an automatic log; never edit it by hand).
 Copy the rows you want into eval/results.md (your write-up).
 
 Usage:
     python -m eval.run_eval --mode vector --no-course --label "vector only"
-    python -m eval.run_eval --mode keyword --no-course --label "keyword only"
-    python -m eval.run_eval --mode hybrid --no-course --label "RRF hybrid"
     python -m eval.run_eval --mode hybrid --label "RRF hybrid + course filter"
+    python -m eval.run_eval --mode hybrid --rerank --label "hybrid + course + rerank"
 """
 import argparse
 import json
@@ -18,7 +17,7 @@ from statistics import mean
 from eval.metrics import mrr, recall_at_k
 from src.db import connect
 from src.embed import embed_query
-from src.search import MODES, search
+from src.search import MODES, search, search_reranked
 
 GOLDEN = Path("eval/golden.jsonl")
 RESULTS = Path("eval/runs.md")
@@ -47,13 +46,23 @@ def main():
     ap.add_argument("--hnsw-filter", action="store_true",
                     help="filter by course but keep using the HNSW index (shows overfiltering)")
     ap.add_argument("--split", default="tune")
-    ap.add_argument("--rare-only", action="store_true", help="keyword: drop common words (Step 10-3b experiment)")
+    ap.add_argument("--rare-only", action="store_true",
+                    help="keyword: drop common words (Step 10-3b experiment)")
+    ap.add_argument("--rerank", action="store_true",
+                    help="Step 11: rerank a pool of candidates with the cross-encoder")
+    ap.add_argument("--pool", type=int, default=20, help="candidates given to the reranker")
     args = ap.parse_args()
 
     rows = [json.loads(l) for l in GOLDEN.read_text(encoding="utf-8").splitlines() if l.strip()]
     qs = [q for q in rows if q["route"] == "rag" and q["split"] == args.split]
 
-    embed_query("warm up")                       # load the model before timing
+    embed_query("warm up")                       # load the models before timing
+    if args.rerank:
+        from src.rerank import score
+        score("warm up", ["warm up"])
+
+    opts = dict(mode=args.mode, use_course=not args.no_course, prefix=not args.no_prefix,
+                exact=not args.hnsw_filter, rare_only=args.rare_only)
     r5, r10, rr, lat, failures, short = [], [], [], [], [], 0
     with connect() as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM chunk")
@@ -61,11 +70,10 @@ def main():
         for q in qs:
             rel = relevant_ids(cur, q["gold"])
             t0 = time.perf_counter()
-            hits, course = search(q["question"], k=10, mode=args.mode,
-                                  use_course=not args.no_course,
-                                  prefix=not args.no_prefix,
-                                  exact=not args.hnsw_filter,
-                                  rare_only=args.rare_only)
+            if args.rerank:
+                hits, course = search_reranked(q["question"], k=10, pool=args.pool, **opts)
+            else:
+                hits, course = search(q["question"], k=10, **opts)
             lat.append((time.perf_counter() - t0) * 1000)
             short += len(hits) < 10
             ids = [h["chunk_id"] for h in hits]

@@ -22,3 +22,8 @@
 | 10B +web: hybrid | 0.64 | 0.77 | 0.51 | 155 | 1940 | 22 |
 | 10B +web: vector+course | 0.68 | 0.73 | 0.67 | 655 | 1940 | 22 |
 | 10B +web: hybrid+course | 0.77 | 0.95 | 0.66 | 581 | 1940 | 22 |
+| 11 rerank: hybrid | 1.00 | 1.00 | 0.90 | 41646 | 1940 | 22 |
+| 11 rerank MiniLM: hybrid | 1.00 | 1.00 | 0.95 | 8681 | 1940 | 22 |
+| 11 rerank MiniLM: hybrid, pool 20 | 1.00 | 1.00 | 0.95 | 1962 | 1940 | 22 |
+| 11 rerank MiniLM: hybrid+course | 1.00 | 1.00 | 0.95 | 3496 | 1940 | 22 |
+| 11 rerank MiniLM: hybrid+course, pool 20 | 1.00 | 1.00 | 0.95 | 2773 | 1940 | 22 |

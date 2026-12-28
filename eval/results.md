@@ -158,3 +158,30 @@ Other real-world problems found:
 Decision: keep the web data. hybrid+course recall@10 is still 0.95, so the right chunk is
 in the top 10 and only pushed below 5 -> a reranker (Step 11) should recover it.
 Step 12 must cite sources and flag conflicts between sources (see P17).
+
+## Step 11: reranker (cross-encoder, top-N -> 5)
+
+22 tune questions, 1,940 chunks (synthetic + web), laptop CPU.
+
+| Setting | R@5 | R@10 | MRR | p95 |
+|---|---|---|---|---|
+| hybrid, no rerank (10B) | 0.64 | 0.77 | 0.51 | 0.16 s |
+| hybrid + bge-reranker-base (1.1 GB), pool 50 | 1.00 | 1.00 | 0.90 | 41.6 s |
+| hybrid + MiniLM-L6 (91 MB), pool 50 | 1.00 | 1.00 | 0.95 | 8.7 s |
+| hybrid + MiniLM-L6, pool 20 | 1.00 | 1.00 | 0.95 | 2.0 s |
+| hybrid + course + MiniLM-L6, pool 50 | 1.00 | 1.00 | 0.95 | 3.5 s |
+| hybrid + course + MiniLM-L6, pool 20 | 1.00 | 1.00 | 0.95 | 2.8 s |
+
+- The reranker reads question + chunk together, so it fixed every failure: the
+  "Ready to plan your event?" trap (P21), marketing pages (P12), and the exact-value
+  questions (E01-E05).
+- The reranker also reads "course - doc type" before the chunk. Without it, scores were
+  tiny because the chunk text doesn't name the course.
+- bge-reranker-base (the PDF's choice) took ~42 s per question on a laptop CPU.
+  MiniLM-L6 (English, trained on MS MARCO search queries) is 12x smaller, just as good
+  here, and ~20x faster at pool 20.
+- Pool 20 = pool 50 on quality: the right chunk is always in search's top 20.
+- Ceiling effect: every setting scores 1.00, so these 22 questions can't separate them.
+  The holdout (Step 14) is the real test.
+- Chosen: hybrid + course filter + MiniLM-L6, pool 20 (same quality, plus the course
+  filter stops answers citing another course).
