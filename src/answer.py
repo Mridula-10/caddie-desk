@@ -1,5 +1,7 @@
 """Step 12: answer a question from the documents, with citations - or refuse honestly.
 Step 13: for hybrid questions it also gets a database result, cited as [SQL].
+Group mode: if the database result names several courses, the documents are searched
+once per course (best piece per course), so every course in the group gets an answer.
 
 Refusal layers (the first one that fires wins):
   1. live   - the question needs live data we don't have (tomorrow, this Saturday...)
@@ -20,8 +22,9 @@ from urllib.parse import urlparse
 from src.config import REFUSE_SCORE
 from src.db import connect
 from src.llm import complete
+from src.rerank import rerank
 from src.runlog import log_run
-from src.search import search_reranked
+from src.search import _courses, hybrid_search, rerank_text, search_reranked
 from src.text_to_sql import format_rows
 
 DAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday"
@@ -37,6 +40,9 @@ MSG_LIVE = ("I don't have live information such as today's tee-time availability
             "weather forecasts. Please contact the course directly for that.")
 MSG_NOT_FOUND = ("I couldn't find that in the course information I have, so I won't guess. "
                  "Please contact the course directly.")
+
+GROUP_MAX = 12          # at most this many courses searched one by one in group mode
+GROUP_POOL = 10         # candidates per course for the reranker
 
 SYSTEM = """You are Caddie Desk, a helpdesk for golf courses. Answer ONLY from the numbered sources.
 
@@ -61,6 +67,11 @@ Source [1]: "First-responder rate: 20% off with valid ID."
 Good answer: The sources don't list a military discount [1]. They do list a
 first-responder rate of 20% off with valid ID [1].
 Bad answer: The military discount is 20% off [1]."""
+
+GROUP_NOTE = ("The [SQL] result lists the courses this question is about. Answer for each "
+              "of those courses, using that course's numbered source if there is one. If a "
+              "course has no source below, say that its documents don't cover it. You may "
+              "use a short list (one line per course) instead of 1 to 4 sentences.")
 
 RETRY_NOTE = ("\n\nIMPORTANT: your previous reply had no source numbers. Reply again, ending "
               "every factual sentence with its source number in square brackets, like [1].")
@@ -102,7 +113,31 @@ def source_info(chunk_ids):
             for r in rows}
 
 
-def build_prompt(question, course, sources, sql_result=None):
+def group_courses(sql_result):
+    """Course ids whose exact names appear in the database result."""
+    by_name = {name: cid for cid, name in _courses()}
+    found = []
+    for row in sql_result["rows"]:
+        for v in row:
+            if isinstance(v, str) and v in by_name and by_name[v] not in found:
+                found.append(by_name[v])
+    return found
+
+
+def search_per_course(question, course_ids):
+    """Group mode: the best piece of text for EACH course (search + reranker, no LLM)."""
+    hits = []
+    for cid in course_ids[:GROUP_MAX]:
+        rows = hybrid_search(question, k=GROUP_POOL, course_id=cid)
+        for r, s in rerank(question, rows, get_text=rerank_text, top=1):
+            r = dict(r)
+            r["search_score"] = r["score"]
+            r["score"] = s
+            hits.append(r)
+    return sorted(hits, key=lambda r: r["score"], reverse=True)
+
+
+def build_prompt(question, course, sources, sql_result=None, group=False):
     parts = [f"Question: {question}",
              f"Course: {course or 'not specified'}",
              "",
@@ -117,6 +152,8 @@ def build_prompt(question, course, sources, sql_result=None):
         parts.append(format_rows(sql_result["columns"], sql_result["rows"]))
         parts.append("")
         parts.append("Source [SQL] is a database query result. Cite facts from it as [SQL].")
+    if group:
+        parts.append(GROUP_NOTE)
     return "\n".join(parts)
 
 
@@ -125,7 +162,7 @@ def answer(question, k=5, log=True, sql_result=None, route="rag"):
     has_sql = bool(sql_result and not sql_result.get("error") and sql_result.get("rows"))
     out = {"question": question, "route": route, "answer": None, "refused": False,
            "layer": None, "reason": None, "course": None, "top_score": None,
-           "sql": sql_result["sql"] if has_sql else None, "sql_cited": False,
+           "sql": sql_result["sql"] if has_sql else None, "sql_cited": False, "group": False,
            "sources": [], "retrieved": [], "dropped": [], "ms": {}}
 
     def finish():
@@ -146,14 +183,18 @@ def answer(question, k=5, log=True, sql_result=None, route="rag"):
     if m:
         return refuse("live", f"needs live data ('{m.group(0)}')", MSG_LIVE)
 
-    # Search + rerank
+    # Search + rerank (group mode: one search per course named by the database)
     t = time.perf_counter()
     hits, course = search_reranked(question, k=k)
+    group = group_courses(sql_result) if has_sql else []
+    out["group"] = len(group) >= 2
+    if out["group"]:
+        hits = search_per_course(question, group)
     out["ms"]["retrieve"] = round((time.perf_counter() - t) * 1000)
     out["course"] = course["name"] if course else None
 
-    # Layer 2: ambiguous course
-    if course and course.get("candidates"):
+    # Layer 2: ambiguous course (not in group mode: the database chose the courses)
+    if course and course.get("candidates") and not out["group"]:
         a, b = course["candidates"][:2]
         return refuse("course", "two courses match", f"Which course do you mean: {a} or {b}?")
 
@@ -169,7 +210,9 @@ def answer(question, k=5, log=True, sql_result=None, route="rag"):
     out["top_score"] = round(trusted[0][0]["score"], 2) if trusted else None
 
     # Layer 3: nothing relevant among the TRUSTED sources (a database result also counts)
-    if not trusted or trusted[0][0]["score"] < REFUSE_SCORE:
+    if out["group"]:
+        pass   # group mode: the database chose the courses; keep each course's best piece
+    elif not trusted or trusted[0][0]["score"] < REFUSE_SCORE:
         if not has_sql:
             return refuse("score", f"best trusted score {out['top_score']} < {REFUSE_SCORE}",
                           MSG_NOT_FOUND)
@@ -184,7 +227,7 @@ def answer(question, k=5, log=True, sql_result=None, route="rag"):
 
     # The LLM writes the answer (one retry if it forgets the citations)
     prompt = build_prompt(question, out["course"], out["retrieved"],
-                          sql_result if has_sql else None)
+                          sql_result if has_sql else None, group=out["group"])
 
     def has_any_citation(txt):
         return bool(citations(txt)) or (has_sql and "[SQL]" in txt.upper())

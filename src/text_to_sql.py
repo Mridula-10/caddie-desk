@@ -63,6 +63,13 @@ EMPTY_NOTE = ("the query returned no rows. Check the course name, tee names and 
               "values against the exact lists in the schema, then try again. If no rows "
               "is really the right answer, write the same query again.")
 
+FACTS_ONLY_NOTE = ("\n\nThis question also has a policy part (rules, fees, walking, dress "
+                   "code...) that will be answered from documents. Write SQL ONLY for the "
+                   "database part: for example, find the courses that match the database "
+                   "conditions in the question and return their names. Ignore the policy "
+                   "part completely. Do NOT reply NO_SQL if any part of the question can be "
+                   "answered from the database.")
+
 
 @lru_cache(maxsize=1)
 def schema_card():
@@ -98,18 +105,22 @@ def extract_sql(text):
 
 
 def ask_sql(question, facts_only=False):
-    """LLM writes SQL -> guards -> run. One retry on an error OR an empty result."""
+    """LLM writes SQL -> guards -> run. One retry on an error OR an empty result.
+    facts_only=True (hybrid questions): write SQL only for the database part."""
     out = {"question": question, "sql": None, "columns": [], "rows": [],
            "error": None, "attempts": 0}
     system = SYSTEM_SQL.format(card=schema_card())
+    if facts_only:
+        system = system.replace(
+            "If the question cannot be answered from these tables, reply with exactly: NO_SQL",
+            "The question also needs documents; your job is ONLY its database part, "
+            "so always write a query (never reply NO_SQL).")
     previous = error = None
     for attempt in (1, 2):
         out["attempts"] = attempt
         user = f"Question: {question}"
         if facts_only:
-            user += ("\n\nThis question also has a policy part that is answered from documents. "
-                     "Write SQL ONLY for the facts stored in the database. "
-                     "Do not try to answer the policy part.")
+            user += FACTS_ONLY_NOTE
         if error:
             user += (f"\n\nYour previous query:\n{previous}\nproblem: {error}\n"
                      "Write a corrected query.")

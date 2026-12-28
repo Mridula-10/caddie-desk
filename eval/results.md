@@ -297,3 +297,86 @@ allowlist, no pg_* functions, LIMIT 50). tests/test_sql_guards.py: 29 tests pass
   'head pro', 'Augusta'). Checked by hand: all false alarms (other courses / generic text).
 - F17 gold changed from (city, state) to city: the question asks only for the city.
 - Note: check_golden prints all questions incl. holdout; no change was made because of them.
+## Step 14: full evaluation (48 of 65 so far)
+
+All questions go through the full pipeline (ask). Answers: gpt-oss-120b, router: gpt-oss-20b,
+judge: qwen3.8-27b (a different model family). Groq free tier refills 1 request per 14m24s,
+so the last 17 questions (H01-H05 after the hybrid fix, R04-R10, E01-E05) are still running.
+
+| Measure | Tune | Holdout | All |
+|---|---|---|---|
+| routing accuracy | 30/30 | 14/15 | 44/45 (98%) |
+| policy answers given | 17/17 | 8/8 | 25/25 |
+| policy answers citing the gold document | 17/17 | 7/8 | 24/25 (96%) |
+| SQL results correct | 12/13 | 6/7 | 18/20 (90%) |
+| refusal recall (so far) | 3/3 | - | 3/3 |
+| false refusals | 0/30 | 0/15 | 0/45 |
+| faithfulness (LLM judge) | 30/30 | 15/15 | 45/45 |
+| latency p50 / p95 | | | 8.3 s / 13.7 s |
+
+Holdout is close to tune: no strong sign of overfitting.
+
+Failures:
+- F09 (tune): correct rating 73.0, but no tee name (gold expects it). Stopped tuning here.
+- F18 (holdout): "9 private courses in California", gold 7. course_type values are messy
+  ('Private', 'private', mixed types); the counting rule differs from the gold. Not fixed.
+- P24 (holdout, planted trap): "According to Casablanca's LOCAL RULES, how many holes?"
+  Router sent it to SQL -> 18 holes. The local rules say 9. The database fact is true but
+  answers a different question. Not fixed (holdout).
+
+Hybrid questions: 0/5 before the fix. Cause: in hybrid mode the SQL writer replied NO_SQL,
+because "policies are not in the database" + "reply NO_SQL if not answerable" made it give
+up on the whole question instead of its database half. Without the course list, H04 even
+listed non-Nevada courses as "Nevada resort courses". Fix (found on tune H01/H02/H04):
+SQL does only the database part; "group mode" searches the documents once per course in
+the database result (no extra LLM calls). H03/H05 are holdout and failed before the fix:
+before/after both reported. Re-run in progress.
+
+Faithfulness judge: first run 36/45; all 9 "unfaithful" were correct SQL answers. The judge
+saw the rows but not the query, so it could not verify "longest", "back tees", "private".
+After showing the query: 45/45. Spot-checked by hand (F06, F11, F14, F17 correct).
+Faithful is not the same as correct: F18 and P24 are faithful to their sources but wrong.
+## Step 14: final evaluation (all 65 questions)
+
+Full pipeline (ask) on every question. Answers: gpt-oss-120b; router: gpt-oss-20b;
+faithfulness judge: qwen3.8-27b (different model family).
+
+| Measure | Tune | Holdout | All | Gate |
+|---|---|---|---|---|
+| routing accuracy | 38/38 | 16/17 | 54/55 (98%) | PASS (>= 90%) |
+| policy answers citing the gold document | 22/22 | 7/8 | 29/30 (97%) | PASS (>= 85%) |
+| SQL results correct | 12/13 | 6/7 | 18/20 (90%) | PASS (>= 80%) |
+| hybrid: database + documents used | 1/3 | 1/2 | 2/5 (40%) | FAIL (>= 60%) |
+| refusal recall | 7/7 | 3/3 | 10/10 (100%) | PASS (>= 80%) |
+| false refusals | 1/38 | 1/17 | 2/55 (4%) | PASS (<= 10%) |
+| faithfulness (LLM judge) | 37/37 | 16/16 | 53/53 (100%) | PASS (>= 90%) |
+| latency p50 / p95 | | | 8.2 s / 13.9 s | |
+
+Quality gate: FAILED on hybrid only. Thresholds were set before the final results.
+Holdout is close to tune: no strong sign of overfitting.
+
+Hybrid ("group") questions, three rounds:
+1. 0/5: in hybrid mode the SQL writer replied NO_SQL ("policies aren't in the database"
+   + "reply NO_SQL if not answerable"), so no course list; H04 even listed non-Nevada
+   courses as "Nevada resort courses".
+2. Fix (tune H01/H02/H04): SQL does only its database part; "group mode" searches the
+   documents once per course in the database result (no extra LLM calls).
+3. Debugging showed group mode found the right piece for every course (e.g. the denim
+   rule), but all scored below the 1.8 threshold because the question names a group,
+   not the course -> all dropped. Fix: no threshold in group mode (the database chose
+   the courses); and the "reply NO_SQL" line is removed from the SQL instructions in
+   hybrid mode.
+Result: H02 (jeans at Arizona public courses) and H03 (holdout: cancellation policy at
+courses built before 1970) now answer course by course with citations. Still failing:
+H01 (refused), H04 (SQL still fails -> documents-only answer with wrong-state courses),
+H05 (holdout, refused). H03/H05 are reported before (0/2) and after (1/2) the fix.
+Scoring fix (disclosed): group answers cite each course's document rather than writing
+[SQL], so "hybrid" now checks that the database result was used AND documents cited.
+
+Other failures (not fixed): F09 (correct 73.0, tee name missing), F18 (holdout: 9 vs 7
+private California courses; messy course_type values), P24 (holdout, planted trap:
+"according to the local rules, how many holes" routed to SQL -> 18; the rules say 9).
+
+Next steps: when the database part of a hybrid question fails, refuse instead of
+answering from documents alone (would turn H04's wrong answer into an honest refusal);
+route "according to <document>" questions to documents; more hybrid test questions.

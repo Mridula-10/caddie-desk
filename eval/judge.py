@@ -37,7 +37,10 @@ def build(rec):
         parts.append(c["text"])
         parts.append("")
     if rec.get("sql_rows"):
-        parts.append("[SQL] database query result")
+        parts.append("[SQL] database query (it defines what the rows mean: WHERE = filters,")
+        parts.append("ORDER BY / MAX / MIN = highest or lowest, COUNT = how many):")
+        parts.append(rec.get("sql") or "")
+        parts.append("[SQL] query result:")
         parts.append(rec["sql_rows"])
         parts.append("")
     parts.append("ANSWER:")

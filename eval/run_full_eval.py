@@ -84,8 +84,8 @@ def is_failure(r):
         return "answered, but did not cite a gold chunk" + route_note
     if r["label"] == "sql" and not r.get("sql_ok"):
         return "database result does not match the gold answer" + route_note
-    if r["label"] == "hybrid" and not (r["sql_cited"] and r["cited"]):
-        return "hybrid answer did not use both [SQL] and a document" + route_note
+    if r["label"] == "hybrid" and not (r["sql"] and r["cited"]):
+        return "hybrid answer did not use both the database and a document" + route_note
     return None
 
 
@@ -114,7 +114,7 @@ def report(recs):
         print(f"  rag answered              {pct(len(rag_ans), len(rag))}")
         print(f"  rag grounded (gold cited) {pct(sum(bool(r.get('grounded')) for r in rag_ans), len(rag_ans))}")
         print(f"  sql correct               {pct(sum(bool(r.get('sql_ok')) for r in sql), len(sql))}")
-        print(f"  hybrid used SQL + docs    {pct(sum(not r['said_no'] and r['sql_cited'] and bool(r['cited']) for r in hyb), len(hyb))}")
+        print(f"  hybrid used SQL + docs    {pct(sum(not r['said_no'] and bool(r['sql']) and bool(r['cited']) for r in hyb), len(hyb))}")
         print(f"  refusal recall            {pct(sum(r['said_no'] for r in ref), len(ref))}")
         print(f"  false refusals            {pct(sum(r['said_no'] for r in answerable), len(answerable))}")
         print(f"  latency p50 / p95         {p50} / {p95} ms")
@@ -148,9 +148,10 @@ def main():
             for q in todo:
                 try:
                     r = ask(q["question"], log=False)
-                except RateLimitError:
+                except RateLimitError as e:
                     print("\nRATE LIMIT reached - progress is saved. "
                           "Run the same command later to continue.")
+                    print(f"Groq says: {str(e)[:300]}")
                     break
                 rec = make_record(q, r, cur)
                 f.write(json.dumps(rec, default=str) + "\n")
