@@ -267,3 +267,33 @@ url fake.example). Truth: walking is encouraged, carts not required.
   Boulder Creek's page) - checked in Step 14.
 - Latency ~2-3 s per answer, rising to ~8 s after ~15 rapid calls: most likely Groq
   free-tier rate limiting (client waits and retries).
+
+
+  ## Step 13: router + text-to-SQL (tune split)
+
+Guards: read-only role caddie_ro (SELECT on 4 facts tables only, read-only transactions,
+3 s timeout) + sqlglot guard (one SELECT, no data changes even inside WITH, table
+allowlist, no pg_* functions, LIMIT 50). tests/test_sql_guards.py: 29 tests passing.
+
+| Version | Router (38 graded) | SQL execution accuracy (13 F) |
+|---|---|---|
+| first run (router gpt-oss-20b) | 35/38 | 7/13 |
+| + amenities/fee-lookup router wording | 38/38 | - |
+| + exact course names & amenity values in schema card, ties, exact tee names, "back tees" = longest, retry on empty result | 38/38 | 11/13 |
+| + course name only for per-course answers, show gender | 38/38 | 12/13 |
+
+- SQL failures were mostly the LLM GUESSING spellings ('Ak-Chin' vs 'Ak Chin',
+  'Driving Range' vs 'driving_range'). Putting the real values in the schema card fixed it.
+- One failure was caused by my own note (wrong amenity example).
+- Remaining F09: correct number (73.0) but no tee name. Stopped tuning here: further
+  notes would describe these 13 questions rather than general rules. Holdout = real test.
+- Hybrid bug found: for "par + walking?", the SQL writer invented walking_allowed from
+  the amenities list and the answer claimed a false conflict. Fixed: in hybrid mode SQL
+  fetches database facts only; note that policies are never in the database.
+- Router uses gpt-oss-20b (own quota); answers/SQL use gpt-oss-120b.
+- Groq free tier: 100 requests/day for gpt-oss-120b -> added a disk cache of LLM replies
+  (same request = saved reply), which makes evaluation re-runs free and repeatable.
+- check_golden flagged R01/R02/R03 after adding web data ('available tee times',
+  'head pro', 'Augusta'). Checked by hand: all false alarms (other courses / generic text).
+- F17 gold changed from (city, state) to city: the question asks only for the city.
+- Note: check_golden prints all questions incl. holdout; no change was made because of them.

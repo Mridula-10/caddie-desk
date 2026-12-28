@@ -14,7 +14,7 @@
 {"id": "F14", "route": "sql", "split": "tune", "question": "Which hole is the hardest (stroke index 1) at Bali Hai Golf Club?", "answer_sql": "SELECT h.hole_no FROM hole h JOIN course c USING (course_id) WHERE c.name ILIKE '%Bali Hai%' AND h.stroke_index = 1"}
 {"id": "F15", "route": "sql", "split": "holdout", "question": "How many tee sets does Canyon Lakes at Spanish Trail have?", "answer_sql": "SELECT count(*) FROM tee_set t JOIN course c USING (course_id) WHERE c.name ILIKE '%Canyon Lakes%'"}
 {"id": "F16", "route": "sql", "split": "holdout", "question": "What type of course is Amara Golf Social Club?", "answer_sql": "SELECT course_type FROM course WHERE name ILIKE '%Amara%'"}
-{"id": "F17", "route": "sql", "split": "tune", "question": "Which city is Aliante Golf Course in?", "answer_sql": "SELECT city, state FROM course WHERE name ILIKE '%Aliante%'"}
+{"id": "F17", "route": "sql", "split": "tune", "question": "Which city is Aliante Golf Course in?", "answer_sql": "SELECT city FROM course WHERE name ILIKE '%Aliante%'"}
 {"id": "F18", "route": "sql", "split": "holdout", "question": "How many of our California courses are private?", "answer_sql": "SELECT count(*) FROM course WHERE state = 'CA' AND course_type = 'Private'"}
 {"id": "F19", "route": "sql", "split": "tune", "question": "What is the lowest slope rating of any tee at any of our courses?", "answer_sql": "SELECT min(slope) FROM tee_set"}
 {"id": "F20", "route": "sql", "split": "holdout", "question": "Which of our courses has the coldest average January low?", "answer_sql": "SELECT c.name, m.avg_low_f FROM climate_norm m JOIN course c USING (course_id) WHERE m.month = 1 ORDER BY m.avg_low_f ASC NULLS LAST LIMIT 1"}

@@ -18,21 +18,32 @@ SAMPLE_COLUMNS = [("course", "state"), ("course", "course_type"), ("tee_set", "g
                   ("tee_set", "tee_name"), ("climate_norm", "month")]
 
 NOTES = """Notes:
-- course_id links all tables. Always include the course name (course.name) in the result.
-- Course names: users type partial names, so match with ILIKE on course.name using the
-  most distinctive words, e.g. name ILIKE '%Carson Valley%'.
+- course_id links all tables. When the answer is about specific courses, include the
+  course name (course.name). For one overall number (a total, count or average across
+  courses), return just that number in one row.
+- Course names: pick the course from the exact list of names above and compare with
+  name = '<exact name>'. Users misspell names (hyphens, missing words), so never copy
+  the user's spelling.
 - state is a 2-letter code: 'AZ', 'CA' or 'NV'.
+- course_type is written inconsistently ('Public', 'public', 'Public/Municipal'...):
+  match it with ILIKE, e.g. course_type ILIKE '%public%'.
 - Units: temperatures in degrees Fahrenheit (avg_high_f, avg_low_f, avg_temp_f),
   precipitation in inches (precip_in), all distances in yards.
 - Length: course.yardage = whole course; tee_set.yardage = per tee set; hole.yards = per hole.
   Some values are NULL.
-- slope and course_rating belong to a tee set (and gender); a course has several tee sets.
-  "Highest slope at a course" means the MAX over its tee sets.
-- For highest / lowest / longest / shortest: exclude NULLs and use NULLS LAST.
+- slope and course_rating belong to a tee set; a course has several tee sets, often one
+  row per gender. Return all matching rows (e.g. both genders) unless one is asked for,
+  and include the gender column so each value can be told apart.
+- Tee names: "the Blue tees" means tee_name ILIKE 'blue' (that exact name, any case),
+  not '%blue%'. "Back tees" or "tips" = the tee set with the highest yardage at that
+  course; "forward tees" = the lowest yardage.
+- Highest / lowest / longest / shortest: exclude NULLs and return ALL tied rows, using
+  WHERE x = (SELECT MAX(x) ...) rather than ORDER BY ... LIMIT 1.
+- amenities is a text array: use the exact amenity values listed above,
+  e.g. 'driving_range' = ANY(amenities). A missing amenity does NOT mean something is
+  forbidden. Policies (walking, carts, dress code, fees, rules) are NOT stored in this
+  database: never derive them from it.
 - See the sample values above for how months, genders and tee names are stored.
-- amenities lists facilities (e.g. 'Driving Range'). A missing amenity does NOT mean
-  something is forbidden. Policies (walking, carts, dress code, fees, rules) are NOT stored
-  in this database: never derive them from it.
 - Write exactly ONE PostgreSQL SELECT statement. Never change data."""
 
 SYSTEM_SQL = """You write PostgreSQL queries for a golf course database.
@@ -48,10 +59,14 @@ SYSTEM_EXPLAIN = f"""You are Caddie Desk. Answer the question using ONLY the que
 - End your answer with [SQL] to show it comes from the database.
 - 1 to 3 sentences."""
 
+EMPTY_NOTE = ("the query returned no rows. Check the course name, tee names and amenity "
+              "values against the exact lists in the schema, then try again. If no rows "
+              "is really the right answer, write the same query again.")
+
 
 @lru_cache(maxsize=1)
 def schema_card():
-    """Table/column list + sample values, read live from the database."""
+    """Tables, columns, sample values, exact course names and amenity values - read live."""
     lines = ["Tables (PostgreSQL):"]
     with psycopg.connect(SQL_DATABASE_URL) as conn:
         for table in sorted(ALLOWED_TABLES):
@@ -65,6 +80,10 @@ def schema_card():
                                 f"ORDER BY 1 LIMIT 8").fetchall()
             lines.append(f"  sample values of {table}.{col}: "
                          + ", ".join(repr(v[0]) for v in vals))
+        amen = conn.execute("SELECT DISTINCT unnest(amenities) FROM course ORDER BY 1").fetchall()
+        lines.append("  all amenity values: " + ", ".join(repr(a[0]) for a in amen))
+        names = conn.execute("SELECT name FROM course ORDER BY name").fetchall()
+        lines.append("  exact course names: " + "; ".join(n[0] for n in names))
     return "\n".join(lines) + "\n\n" + NOTES
 
 
@@ -79,7 +98,7 @@ def extract_sql(text):
 
 
 def ask_sql(question, facts_only=False):
-    """LLM writes SQL -> guards -> run. One retry with the error message."""
+    """LLM writes SQL -> guards -> run. One retry on an error OR an empty result."""
     out = {"question": question, "sql": None, "columns": [], "rows": [],
            "error": None, "attempts": 0}
     system = SYSTEM_SQL.format(card=schema_card())
@@ -92,7 +111,7 @@ def ask_sql(question, facts_only=False):
                      "Write SQL ONLY for the facts stored in the database. "
                      "Do not try to answer the policy part.")
         if error:
-            user += (f"\n\nYour previous query:\n{previous}\nfailed with: {error}\n"
+            user += (f"\n\nYour previous query:\n{previous}\nproblem: {error}\n"
                      "Write a corrected query.")
         sql = extract_sql(complete(system, user))
         if sql is None:
@@ -100,13 +119,18 @@ def ask_sql(question, facts_only=False):
             return out
         try:
             safe, cols, rows = run_sql(sql)
-            out.update(sql=safe, columns=cols, rows=rows, error=None)
-            return out
         except SQLGuardError as e:
             previous, error = sql, f"blocked by guard: {e}"
+            out.update(sql=sql, error=error)
+            continue
         except psycopg.Error as e:
             previous, error = sql, f"{type(e).__name__}: {str(e).splitlines()[0]}"
-        out.update(sql=sql, error=error)
+            out.update(sql=sql, error=error)
+            continue
+        out.update(sql=safe, columns=cols, rows=rows, error=None)
+        if rows or attempt == 2:
+            return out
+        previous, error = safe, EMPTY_NOTE           # empty result: one more try
     return out
 
 
