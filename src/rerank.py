@@ -21,7 +21,8 @@ def model():
 
 
 def score(question, texts, batch_size=16):
-    """One relevance score (0..1) per text, in the same order."""
+    """One relevance score per text, same order. Higher = more relevant.
+    MiniLM gives raw scores (about -11..+11); bge-reranker-base gives 0..1."""
     if not texts:
         return []
     pairs = [(question, t) for t in texts]

@@ -185,3 +185,22 @@ Step 12 must cite sources and flag conflicts between sources (see P17).
   The holdout (Step 14) is the real test.
 - Chosen: hybrid + course filter + MiniLM-L6, pool 20 (same quality, plus the course
   filter stops answers citing another course).
+
+## Step 11-3: refusal threshold (reranker top score)
+
+MiniLM returns raw scores (logits, about -11..+11), not 0..1.
+Tune split: 22 answerable, 7 should-refuse.
+
+- Answerable, lowest top scores: E01 2.12, P01 4.06, E05 6.29, P17 6.40 ...
+- Should refuse: R03 0.04, R09 1.54, R06 2.65, R07 3.90, R01 4.29, R02 4.90, R04 4.98
+
+The groups overlap: a reranker measures RELEVANCE, not ANSWERABILITY.
+- R03 (Augusta National, not in our data), R09 (rounds played, no such data): nothing
+  related -> low score -> caught.
+- R01 / R06 (this Saturday, tomorrow): live data we don't have.
+- R04 (twilight at Badlands, planted): the rate card is relevant but has no twilight rate.
+- R02 / R07 (head pro, designer): pages about the course exist but don't say.
+
+Chosen: REFUSE_SCORE = 1.8 -> refuses 2/7, 0/22 false refusals (E01 at 2.12, thin margin).
+The threshold is only the first refusal layer. Step 12 adds a live-data rule and an
+LLM check that the context actually contains the answer.

@@ -15,3 +15,4 @@ CHUNK_OVERLAP  = 50
 TOP_K_RETRIEVE = 50
 TOP_K_CONTEXT  = 5
 RRF_K          = 60
+REFUSE_SCORE = 1.8   # Step 11-3: refuse if the best reranker score (MiniLM logit) is below this
