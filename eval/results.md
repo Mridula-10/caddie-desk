@@ -114,3 +114,47 @@ Step 10-3 conclusions:
   no error, no warning - the silent production bug the PDF describes.
 - Safeguard kept: search.py filters first and compares exactly when a course filter
   is used, so results don't depend on planner choices or extension defaults.
+
+## Step 10B: real website data
+
+Polite fetch (robots.txt, User-Agent with contact, 2 s per request, public pages only):
+50 courses -> 38 with usable pages, 86 pages saved (avg 2,132 chars) -> 299 chunks.
+Log: 86 saved, 15 too little text (JavaScript sites), 6 homepage unusable
+(403 / 202 / connection error / robots.txt), 5 duplicates skipped, 1 bad website value.
+
+Index: 1,641 synthetic + 299 web = 1,940 chunks. 22 tune questions.
+
+| Setting | Before (synthetic) R@5 / R@10 / MRR | After (+web) R@5 / R@10 / MRR |
+|---|---|---|
+| vector | 0.73 / 0.77 / 0.67 | 0.68 / 0.73 / 0.64 |
+| keyword | 0.59 / 0.77 / 0.38 | 0.41 / 0.50 / 0.17 |
+| hybrid | 0.82 / 0.95 / 0.65 | 0.64 / 0.77 / 0.51 |
+| vector+course | 0.77 / 0.82 / 0.71 | 0.68 / 0.73 / 0.67 |
+| hybrid+course | 0.91 / 0.95 / 0.84 | 0.77 / 0.95 / 0.66 |
+
+Why it dropped:
+- The noise comes from the SAME course (homepages, event pages, "what our guests say"),
+  so the course filter can't remove it - unlike the overfiltering case in 10-4.
+- Keyword search is hurt most: long web pages repeat the course name, and ts_rank_cd
+  (no IDF) rewards repetition.
+- Pages without headings get the label "Document", so the embedded context says little.
+
+Measurement effect (checked by hand, 4 web-caused failures of hybrid+course):
+- P06 (walking, Carson Valley): the web FAQ answers it -> eval counts a correct answer as a miss.
+- P17 (junior rates, Boulder City): the real rates page answers it, and CONTRADICTS the
+  synthetic doc ($30 / $10 real vs $20 / $25 generated).
+- P21 (ready golf): real miss - "Ready to start planning your event?" (same word, other meaning).
+- P12 (senior discount, Bali Hai): real miss - marketing pages beat the rate card.
+- Counting P06 and P17 as correct: hybrid+course R@5 = 19/22 = 0.86. About half the drop
+  is the evaluation (gold only points at synthetic docs), half is real noise.
+
+Other real-world problems found:
+- Several courses share one website (Boulder Creek x3, Anthem Golf CC x2, Haggin Oaks x2),
+  so one course can be answered with another course's prices.
+- Off-topic pages pass keyword filters (corporate meetings, bar & grill, fitness rules).
+- City-run course (Aguila) linked to water bills and police pages -> fixed by limiting
+  links to the course's own section of the site.
+
+Decision: keep the web data. hybrid+course recall@10 is still 0.95, so the right chunk is
+in the top 10 and only pushed below 5 -> a reranker (Step 11) should recover it.
+Step 12 must cite sources and flag conflicts between sources (see P17).
