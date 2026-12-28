@@ -109,9 +109,14 @@ def chunk_document(raw):
         merged[0][1] = first[1] + "\n" + merged[0][1]
     return [(h, t, count_tokens(t)) for h, t in merged]
 
-
 def main():
-    rebuild = "--rebuild" in sys.argv
+    global CHUNK_TOKENS, CHUNK_OVERLAP
+    args = sys.argv[1:]
+    rebuild = "--rebuild" in args
+    if "--size" in args:
+        CHUNK_TOKENS = int(args[args.index("--size") + 1])
+    if "--overlap" in args:
+        CHUNK_OVERLAP = int(args[args.index("--overlap") + 1])
     with connect() as conn, conn.cursor() as cur:
         if rebuild:
             cur.execute("DELETE FROM chunk")

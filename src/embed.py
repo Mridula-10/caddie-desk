@@ -29,9 +29,10 @@ def embed_passages(texts):
                           show_progress_bar=True)
 
 
-def embed_query(question):
-    """Questions: WITH the BGE query prefix."""
-    return model().encode(QUERY_PREFIX + question, normalize_embeddings=True)
+def embed_query(question, prefix=True):
+    """Questions: WITH the BGE query prefix (prefix=False only for the experiment)."""
+    text = QUERY_PREFIX + question if prefix else question
+    return model().encode(text, normalize_embeddings=True)
 
 
 def build_embed_text(course_name, doc_type, heading_path, text):

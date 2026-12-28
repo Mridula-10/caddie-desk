@@ -11,3 +11,28 @@
 ## Search sanity (Step 7)
 - Nonsense question ("how do I bake a chocolate cake"): top score 0.491
 - Real question ("what happens if I cancel late at Badlands"): top score 0.797
+## Retrieval (tune split, policy questions)
+
+| Config | recall@5 | recall@10 | MRR | p95 ms | chunks | n |
+|---|---|---|---|---|---|---|
+| vector only, 250/50, prefix | 0.94 | 0.94 | 0.85 | 92 | 1641 | 17 |
+| vector only, 250/50, NO prefix | 0.94 | 0.94 | 0.89 | 68 | 1641 | 17 |
+| chunks 128/24 | 0.94 | 0.94 | 0.85 | 112 | 1705 | 17 |
+| chunks 400/80 | 0.94 | 0.94 | 0.85 | 73 | 1638 | 17 |
+| chunks 512/0 | 0.94 | 0.94 | 0.85 | 362 | 1638 | 17 |
+| chunks 250/50 (repeat) | 0.94 | 0.94 | 0.85 | 287 | 1641 | 17 |
+
+
+Chunk-size conclusion:
+- All sizes tied (recall@5 0.94 / MRR 0.85). Chunk size is not the bottleneck here.
+- Why: we split at ## headings first and sections average ~78 tokens, so the size
+  limit rarely applies (128 -> 1705 chunks, 400/512 -> 1638, 250 -> 1641).
+  The only failure (P06) is a course-name confusion (Apple Valley vs Carson Valley),
+  which chunking cannot fix. The tune set is near its ceiling (16/17), so small
+  differences cannot show. Keep 250/50.
+
+Prefix conclusion:
+- recall@5 equal; MRR 0.85 with prefix vs 0.89 without: about one question moving
+  from rank 2 to rank 1, within noise for n=17. Keep the prefix (the model's documented usage).
+
+Reproducibility: the 250/50 repeat matched the baseline exactly (0.94 / 0.94 / 0.85).

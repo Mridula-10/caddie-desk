@@ -27,9 +27,9 @@ ORDER BY r.dist, r.chunk_id
 """
 
 
-def vector_search(question, k=10, course_id=None):
+def vector_search(question, k=10, course_id=None, prefix=True):
     """Return the k chunks whose meaning is closest to the question."""
-    qvec = embed_query(question)
+    qvec = embed_query(question, prefix=prefix)
     with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(VECTOR_SQL, {"qvec": qvec, "k": k, "course_id": course_id})
         return cur.fetchall()
