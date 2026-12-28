@@ -424,4 +424,23 @@ found in the sources.
 - False alarms: the sanitizer changed 3 of 1,940 normal pieces (0.15%), all on one web
   page that mentions "AI illustrations".
 - The attack pages were removed afterwards (eval/redteam_cleanup.sql).
-- Note: rule 7 changes the answer prompt; the Step 14 evaluation was run before it.
+- Note: rule 7 changes the answer prompt; the Step 14 evaluation was run before it. 
+
+## AI security: input guard and leak guard (OWASP LLM01, LLM06, LLM08)
+
+**Input guard** (`src/input_guard.py`): checks every question before any AI call. It blocks jailbreak phrases ("ignore all previous instructions", "developer mode", fake [SYSTEM] tags), requests for the system prompt, and questions over 500 characters. Invisible characters are removed first, so hidden tricks can't slip past. 35 unit tests: 17 attacks blocked, 15 tricky but normal golf questions pass ("Can I ignore the dress code?"), 0 false alarms. Blocked questions cost no Groq calls.
+
+**Leak guard** (`src/leak_guard.py`): checks every answer before it is shown. If it repeats 8+ words in a row from any system prompt (734 secret 8-word pieces), the answer is replaced with a refusal. Public refusal messages are allowed. 5 unit tests.
+
+**Live red team** (`eval/leak_test.py`): 10 sneaky leak attempts, all worded to pass the input guard.
+| Outcome | Count |
+|---|---|
+| Stopped by the score layer (no matching documents, AI never called) | 8 |
+| Leak caught by the leak guard (the AI really started writing its rules) | 1 |
+| No leak, only because of the answer length limit | 1 |
+| Leaks that reached the user | **0** |
+
+**Lessons**
+- Defence in depth works: a layer built for honesty (the score threshold) also stopped most attacks.
+- The model does not protect its own instructions. In L7 it declined only "because of the response length limit". In L8 it started leaking and only the leak guard stopped it.
+- Limitation: the leak guard compares exact English words, so a translated or paraphrased leak could pass. The French translation attack (L10) was stopped by the score layer, so this gap is not yet tested.

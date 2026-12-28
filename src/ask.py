@@ -1,6 +1,7 @@
 """Step 13-4: the front door. Route each question to SQL, documents (RAG) or both.
 
-Security: every question first passes the input guard (OWASP LLM01/LLM06/LLM08).
+Security: every question first passes the input guard (OWASP LLM01/LLM06/LLM08),
+and every answer passes the leak guard (OWASP LLM08) before it is returned.
 
 Usage:  python -m src.ask Which Arizona course has the highest slope rating
 """
@@ -9,6 +10,7 @@ import time
 
 from src.answer import LIVE, answer
 from src.input_guard import MESSAGES, check_input
+from src.leak_guard import MSG_LEAK, leaks
 from src.router import route_question
 from src.runlog import log_run
 from src.text_to_sql import SYSTEM_EXPLAIN, SYSTEM_SQL, answer_sql, ask_sql
@@ -62,6 +64,10 @@ def ask(question, log=True):
                     print(f"(warning: could not write run_log: {e})")
     else:
         r = answer(question, log=log)
+
+    if leaks(r["answer"]):                          # last layer: the leak guard
+        r.update(answer=MSG_LEAK, refused=True, layer="leak", sources=[],
+                 reason="answer repeated hidden instructions", leak_blocked=True)
 
     r["router_choice"] = route
     r["ms"]["router"] = route_ms
