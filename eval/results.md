@@ -99,3 +99,18 @@ Step 10-3 conclusions:
   The common words carried the topic.
 - Real IDF/BM25 lowers the weight of common words instead of removing them.
   Kept "all words" (default); the experiment stays available via --rare-only.
+
+## Step 10-4: overfiltering
+
+| Test (HNSW forced, ef_search = 20, filter = 1 course ~ 2% of rows) | Results (asked 10) |
+|---|---|
+| pgvector 1.0 defaults (hnsw.iterative_scan = strict_order) | 10 |
+| hnsw.iterative_scan = off (pgvector 0.8 default behaviour) | 0 |
+
+- Could not reproduce the PDF's trap at first: (1) on 1,641 rows the planner avoids
+  HNSW for filtered queries (fetches the course's ~33 chunks and sorts exactly);
+  (2) pgvector 1.0 ships with iterative scanning ON by default.
+- Forcing HNSW and switching iterative scanning off reproduces it: 0 of 10 results,
+  no error, no warning - the silent production bug the PDF describes.
+- Safeguard kept: search.py filters first and compares exactly when a course filter
+  is used, so results don't depend on planner choices or extension defaults.

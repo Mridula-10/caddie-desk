@@ -15,3 +15,5 @@
 | RRF hybrid, rare words only | 0.73 | 0.91 | 0.61 | 300 | 1641 | 22 |
 | RRF hybrid + course filter, rare words only | 0.86 | 0.95 | 0.71 | 198 | 1641 | 22 |
 | RRF hybrid + course filter (all words, final step 10) | 0.91 | 0.95 | 0.84 | 256 | 1641 | 22 |
+| vector + course filter, HNSW index (overfiltering) | 0.77 | 0.82 | 0.71 | 355 | 1641 | 22 |
+| vector + course filter, exact (fix) | 0.77 | 0.82 | 0.71 | 164 | 1641 | 22 |
