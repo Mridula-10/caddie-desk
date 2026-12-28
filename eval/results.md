@@ -84,3 +84,18 @@ Step 10-3 conclusions:
   rare, decisive words count the same as common ones like "course" or "cart".
 - E01: keyword found the $150 chunk but vector did not; equal-weight RRF prefers
   chunks both retrievers rank medium over a chunk only one ranks high.
+
+## Step 10-3b: rare words only (a crude stand-in for IDF) - REJECTED
+
+| Config | all words | rare words only |
+|---|---|---|
+| keyword only | 0.59 / 0.77 / 0.38 | 0.59 / 0.68 / 0.42 |
+| RRF hybrid | 0.82 / 0.95 / 0.65 | 0.73 / 0.91 / 0.61 |
+| RRF hybrid + course filter | 0.91 / 0.95 / 0.84 | 0.86 / 0.95 / 0.71 |
+
+- Dropping words found in >10% of chunks fixed E04 ("clockwise") but broke others.
+- P07 "How long should a round take at Canyon Gate?": "long", "round", "take" were
+  dropped, leaving only the course name, so keyword returned random Canyon Gate chunks.
+  The common words carried the topic.
+- Real IDF/BM25 lowers the weight of common words instead of removing them.
+  Kept "all words" (default); the experiment stays available via --rare-only.

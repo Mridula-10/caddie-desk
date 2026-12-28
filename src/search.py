@@ -33,9 +33,8 @@ ORDER BY r.dist, r.chunk_id
 """
 
 # ---------------- keyword search (Step 10) ----------------
-# plainto_tsquery joins the words with AND (&). We swap that for OR (|), so a chunk
-# matching SOME of the words still counts; ts_rank_cd ranks chunks matching more words higher.
-TSQ = "replace(plainto_tsquery('english', %(q)s)::text, '&', '|')::tsquery"
+# The tsquery is built in Python (build_tsquery) as 'word1' | 'word2' | ...
+TSQ = "%(tsq)s::tsquery"
 
 KEYWORD_SQL = f"""
 SELECT r.chunk_id, c.name AS course, r.doc_type, r.heading_path, r.text, r.score
@@ -83,6 +82,39 @@ ORDER BY score DESC, ch.chunk_id
 LIMIT %(k)s
 """
 
+# ---------------- optional: rare words only (Step 10-3b experiment, REJECTED) ----------------
+_COMMON = None
+NO_MATCH = "'zzznomatchzzz'"
+
+
+def _common_lexemes(max_share=0.10):
+    """Words found in more than 10% of chunks. Used only when rare_only=True.
+    Step 10-3b showed that dropping them hurts: the common words carry the topic."""
+    global _COMMON
+    if _COMMON is None:
+        with connect() as conn:
+            total = conn.execute("SELECT count(*) FROM chunk").fetchone()[0]
+            rows = conn.execute(
+                "SELECT word FROM ts_stat('SELECT tsv FROM chunk') WHERE ndoc > %s",
+                (total * max_share,)).fetchall()
+        _COMMON = {r[0] for r in rows}
+    return _COMMON
+
+
+def build_tsquery(question, rare_only=False):
+    """Question -> 'word1' | 'word2' | ... (stemmed by Postgres, OR-ed together)."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT unnest(tsvector_to_array(to_tsvector('english', %s)))",
+            (question,)).fetchall()
+    words = [r[0] for r in rows]
+    if rare_only:
+        rare = [w for w in words if w not in _common_lexemes()]
+        words = rare or words          # if every word is common, keep them all
+    if not words:
+        return NO_MATCH
+    return " | ".join("'" + w.replace("'", "''") + "'" for w in words)
+
 
 def _run(sql, params, filtered, exact):
     """Run a search. When filtering to ONE course and exact=True, switch off the
@@ -95,20 +127,21 @@ def _run(sql, params, filtered, exact):
         return cur.fetchall()
 
 
-def vector_search(question, k=10, course_id=None, prefix=True, exact=True):
+def vector_search(question, k=10, course_id=None, prefix=True, exact=True, **_):
     qvec = embed_query(question, prefix=prefix)
     return _run(VECTOR_SQL, {"qvec": qvec, "k": k, "course_id": course_id},
                 course_id is not None, exact)
 
 
-def keyword_search(question, k=10, course_id=None, **_):
-    return _run(KEYWORD_SQL, {"q": question, "k": k, "course_id": course_id},
-                course_id is not None, False)
+def keyword_search(question, k=10, course_id=None, rare_only=False, **_):
+    params = {"tsq": build_tsquery(question, rare_only), "k": k, "course_id": course_id}
+    return _run(KEYWORD_SQL, params, course_id is not None, False)
 
 
-def hybrid_search(question, k=10, course_id=None, prefix=True, exact=True, n=50):
+def hybrid_search(question, k=10, course_id=None, prefix=True, exact=True, n=50,
+                  rare_only=False, **_):
     qvec = embed_query(question, prefix=prefix)
-    params = {"qvec": qvec, "q": question, "k": k, "n": n,
+    params = {"qvec": qvec, "tsq": build_tsquery(question, rare_only), "k": k, "n": n,
               "course_id": course_id, "rrf_k": RRF_K}
     return _run(HYBRID_SQL, params, course_id is not None, exact)
 
@@ -145,8 +178,8 @@ def resolve_course(question, threshold=0.6):
     for cid, name in _courses():
         words = _words(name)
         key = [w for w in words if w not in GENERIC] or words
-        s_key = sum(_present(w, q) for w in key) / len(key)     # distinctive words found
-        s_all = sum(_present(w, q) for w in words) / len(words)  # tie-breaker
+        s_key = sum(_present(w, q) for w in key) / len(key)
+        s_all = sum(_present(w, q) for w in words) / len(words)
         scored.append((s_key, s_all, cid, name))
     scored.sort(reverse=True)
     best, second = scored[0], scored[1]
@@ -162,24 +195,30 @@ def resolve_course(question, threshold=0.6):
 MODES = {"vector": vector_search, "keyword": keyword_search, "hybrid": hybrid_search}
 
 
-def search(question, k=10, mode="hybrid", use_course=True, prefix=True, exact=True):
+def search(question, k=10, mode="hybrid", use_course=True, prefix=True, exact=True,
+           rare_only=False):
     """Returns (results, course_info)."""
     course = resolve_course(question) if use_course else None
     cid = course["course_id"] if course else None
-    return MODES[mode](question, k=k, course_id=cid, prefix=prefix, exact=exact), course
+    return MODES[mode](question, k=k, course_id=cid, prefix=prefix, exact=exact,
+                       rare_only=rare_only), course
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", default="vector", choices=list(MODES))
     ap.add_argument("--no-course", action="store_true")
+    ap.add_argument("--rare-only", action="store_true",
+                    help="keyword: drop common words (Step 10-3b experiment)")
     ap.add_argument("question", nargs="+")
     args = ap.parse_args()
     question = " ".join(args.question)
 
     embed_query("warm up")
+    print("keyword query:", build_tsquery(question, args.rare_only))
     t0 = time.perf_counter()
-    rows, course = search(question, mode=args.mode, use_course=not args.no_course)
+    rows, course = search(question, mode=args.mode, use_course=not args.no_course,
+                          rare_only=args.rare_only)
     ms = (time.perf_counter() - t0) * 1000
     print(f"\nQ: {question}   [mode={args.mode}]")
     print(f"course: {course}\n")

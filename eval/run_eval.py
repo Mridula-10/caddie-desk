@@ -47,6 +47,7 @@ def main():
     ap.add_argument("--hnsw-filter", action="store_true",
                     help="filter by course but keep using the HNSW index (shows overfiltering)")
     ap.add_argument("--split", default="tune")
+    ap.add_argument("--rare-only", action="store_true", help="keyword: drop common words (Step 10-3b experiment)")
     args = ap.parse_args()
 
     rows = [json.loads(l) for l in GOLDEN.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -63,7 +64,8 @@ def main():
             hits, course = search(q["question"], k=10, mode=args.mode,
                                   use_course=not args.no_course,
                                   prefix=not args.no_prefix,
-                                  exact=not args.hnsw_filter)
+                                  exact=not args.hnsw_filter,
+                                  rare_only=args.rare_only)
             lat.append((time.perf_counter() - t0) * 1000)
             short += len(hits) < 10
             ids = [h["chunk_id"] for h in hits]
