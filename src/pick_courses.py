@@ -24,6 +24,8 @@ def find_list(data):
 
 
 def why_incomplete(c):
+    if (c.get("course_name") or "").startswith("#"):
+        return "not a real course name"
     if c.get("holes") != 18:
         return f"holes={c.get('holes')}"
     if len(c.get("holes_data") or []) != 18:
