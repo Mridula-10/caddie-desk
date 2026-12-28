@@ -30,6 +30,9 @@ NOTES = """Notes:
   "Highest slope at a course" means the MAX over its tee sets.
 - For highest / lowest / longest / shortest: exclude NULLs and use NULLS LAST.
 - See the sample values above for how months, genders and tee names are stored.
+- amenities lists facilities (e.g. 'Driving Range'). A missing amenity does NOT mean
+  something is forbidden. Policies (walking, carts, dress code, fees, rules) are NOT stored
+  in this database: never derive them from it.
 - Write exactly ONE PostgreSQL SELECT statement. Never change data."""
 
 SYSTEM_SQL = """You write PostgreSQL queries for a golf course database.
@@ -75,7 +78,7 @@ def extract_sql(text):
     return sql.rstrip(";").strip()
 
 
-def ask_sql(question):
+def ask_sql(question, facts_only=False):
     """LLM writes SQL -> guards -> run. One retry with the error message."""
     out = {"question": question, "sql": None, "columns": [], "rows": [],
            "error": None, "attempts": 0}
@@ -84,6 +87,10 @@ def ask_sql(question):
     for attempt in (1, 2):
         out["attempts"] = attempt
         user = f"Question: {question}"
+        if facts_only:
+            user += ("\n\nThis question also has a policy part that is answered from documents. "
+                     "Write SQL ONLY for the facts stored in the database. "
+                     "Do not try to answer the policy part.")
         if error:
             user += (f"\n\nYour previous query:\n{previous}\nfailed with: {error}\n"
                      "Write a corrected query.")

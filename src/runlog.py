@@ -1,4 +1,4 @@
-"""Step 12-2: save every question and answer in run_log."""
+"""Step 12-2 / 13-4: save every question and answer in run_log."""
 import hashlib
 import json
 import os
@@ -15,19 +15,19 @@ def config_hash(system_prompt):
     return hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:12]
 
 
-def log_run(r, system_prompt, route="rag"):
-    """Insert one answer() result into run_log. Returns the new run_id."""
+def log_run(r, system_prompt):
+    """Insert one answer into run_log. Returns the new run_id."""
     with connect() as conn:
         row = conn.execute("""
-            INSERT INTO run_log (question, route, chunk_ids, cited_chunk_ids, answer, refused,
-                                 refusal_layer, refusal_reason, top_score, latency_ms,
+            INSERT INTO run_log (question, route, sql_text, chunk_ids, cited_chunk_ids, answer,
+                                 refused, refusal_layer, refusal_reason, top_score, latency_ms,
                                  model, config_hash)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING run_id
-        """, (r["question"], route,
-              [s["chunk_id"] for s in r["retrieved"]],
-              [s["chunk_id"] for s in r["sources"]],
-              r["answer"], r["refused"], r["layer"], r["reason"], r["top_score"],
+        """, (r["question"], r.get("route", "rag"), r.get("sql"),
+              [s["chunk_id"] for s in r.get("retrieved", [])],
+              [s["chunk_id"] for s in r.get("sources", [])],
+              r["answer"], r["refused"], r.get("layer"), r.get("reason"), r.get("top_score"),
               r["ms"].get("total"), os.environ.get("LLM_MODEL"),
               config_hash(system_prompt))).fetchone()
     return row[0]

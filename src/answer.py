@@ -1,15 +1,14 @@
 """Step 12: answer a question from the documents, with citations - or refuse honestly.
+Step 13: for hybrid questions it also gets a database result, cited as [SQL].
 
 Refusal layers (the first one that fires wins):
   1. live   - the question needs live data we don't have (tomorrow, this Saturday...)
   2. course - two courses match equally well -> ask which one
-  3. score  - the best reranker score is below REFUSE_SCORE (nothing relevant),
-              or every web source found was untrusted
+  3. score  - no trusted source scores above REFUSE_SCORE (and no database result)
   4. llm    - the LLM finds that the answer is not in the sources
-  5. cite   - the LLM answered without valid [n] citations (after one retry) -> not trusted
+  5. cite   - the LLM answered without valid citations (after one retry) -> not trusted
 
-Source check: web pages are only used if they come from the course's own website domain
-(Step 12-3, fake-document test).
+Source check: web pages are only used if they come from the course's own website domain.
 
 Usage:  python -m src.answer is walking allowed at Carson Valley
 """
@@ -23,6 +22,7 @@ from src.db import connect
 from src.llm import complete
 from src.runlog import log_run
 from src.search import search_reranked
+from src.text_to_sql import format_rows
 
 DAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday"
 LIVE = re.compile(
@@ -74,7 +74,7 @@ def normalize_citations(text):
         inner = m.group(1).split("†")[0]
         if not re.fullmatch(r"\s*(\^|source\s*)?\d+(\s*[,;]\s*(\^|source\s*)?\d+)*\s*",
                             inner, re.IGNORECASE):
-            return m.group(0)                      # not a citation, e.g. [a link]
+            return m.group(0)                      # not a number citation, e.g. [SQL]
         return "".join(f"[{n}]" for n in re.findall(r"\d+", inner))
     return BRACKETS.sub(fix, text)
 
@@ -102,7 +102,7 @@ def source_info(chunk_ids):
             for r in rows}
 
 
-def build_prompt(question, course, sources):
+def build_prompt(question, course, sources, sql_result=None):
     parts = [f"Question: {question}",
              f"Course: {course or 'not specified'}",
              "",
@@ -112,13 +112,20 @@ def build_prompt(question, course, sources):
         parts.append(f"[{s['n']}] {s['course']} | {s['doc_type'].replace('_', ' ')} | {kind}")
         parts.append(s["text"])
         parts.append("")
+    if sql_result:
+        parts.append("[SQL] golf course database | query result")
+        parts.append(format_rows(sql_result["columns"], sql_result["rows"]))
+        parts.append("")
+        parts.append("Source [SQL] is a database query result. Cite facts from it as [SQL].")
     return "\n".join(parts)
 
 
-def answer(question, k=5, log=True):
+def answer(question, k=5, log=True, sql_result=None, route="rag"):
     t0 = time.perf_counter()
-    out = {"question": question, "answer": None, "refused": False, "layer": None,
-           "reason": None, "course": None, "top_score": None,
+    has_sql = bool(sql_result and not sql_result.get("error") and sql_result.get("rows"))
+    out = {"question": question, "route": route, "answer": None, "refused": False,
+           "layer": None, "reason": None, "course": None, "top_score": None,
+           "sql": sql_result["sql"] if has_sql else None, "sql_cited": False,
            "sources": [], "retrieved": [], "dropped": [], "ms": {}}
 
     def finish():
@@ -144,15 +151,13 @@ def answer(question, k=5, log=True):
     hits, course = search_reranked(question, k=k)
     out["ms"]["retrieve"] = round((time.perf_counter() - t) * 1000)
     out["course"] = course["name"] if course else None
-    if hits:
-        out["top_score"] = round(hits[0]["score"], 2)
 
     # Layer 2: ambiguous course
     if course and course.get("candidates"):
         a, b = course["candidates"][:2]
         return refuse("course", "two courses match", f"Which course do you mean: {a} or {b}?")
-    
-# Source check FIRST: web pages only from the course's own website domain
+
+    # Source check FIRST: web pages only from the course's own website domain
     info = source_info([h["chunk_id"] for h in hits]) if hits else {}
     trusted = []
     for h in hits:
@@ -163,10 +168,12 @@ def answer(question, k=5, log=True):
         trusted.append((h, d))
     out["top_score"] = round(trusted[0][0]["score"], 2) if trusted else None
 
-    # Layer 3: nothing relevant among the TRUSTED sources
+    # Layer 3: nothing relevant among the TRUSTED sources (a database result also counts)
     if not trusted or trusted[0][0]["score"] < REFUSE_SCORE:
-        return refuse("score", f"best trusted score {out['top_score']} < {REFUSE_SCORE}",
-                      MSG_NOT_FOUND)
+        if not has_sql:
+            return refuse("score", f"best trusted score {out['top_score']} < {REFUSE_SCORE}",
+                          MSG_NOT_FOUND)
+        trusted = []                          # hybrid: answer from the database result only
 
     for i, (h, d) in enumerate(trusted, 1):
         out["retrieved"].append({
@@ -176,10 +183,15 @@ def answer(question, k=5, log=True):
             "score": round(h["score"], 2), "text": h["text"]})
 
     # The LLM writes the answer (one retry if it forgets the citations)
-    prompt = build_prompt(question, out["course"], out["retrieved"])
+    prompt = build_prompt(question, out["course"], out["retrieved"],
+                          sql_result if has_sql else None)
+
+    def has_any_citation(txt):
+        return bool(citations(txt)) or (has_sql and "[SQL]" in txt.upper())
+
     t = time.perf_counter()
     text = normalize_citations((complete(SYSTEM, prompt) or "").strip())
-    if not text.upper().startswith("REFUSE") and not citations(text):
+    if not text.upper().startswith("REFUSE") and not has_any_citation(text):
         out["first_draft"] = text
         text = normalize_citations((complete(SYSTEM, prompt + RETRY_NOTE) or "").strip())
     out["ms"]["llm"] = round((time.perf_counter() - t) * 1000)
@@ -193,11 +205,13 @@ def answer(question, k=5, log=True):
 
     # Layer 5: every answer must cite real sources
     cited = citations(text)
-    if not cited or any(n < 1 or n > len(out["retrieved"]) for n in cited):
+    bad = any(n < 1 or n > len(out["retrieved"]) for n in cited)
+    if bad or not has_any_citation(text):
         out["draft"] = text
         return refuse("cite", f"invalid citations {cited or '(none)'}", MSG_NOT_FOUND)
 
     out["answer"] = text
+    out["sql_cited"] = has_sql and "[SQL]" in text.upper()
     out["sources"] = [s for s in out["retrieved"] if s["n"] in cited]
     return finish()
 
