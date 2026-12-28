@@ -18,7 +18,7 @@ from src.embed import embed_query
 from src.search import MODES, search
 
 GOLDEN = Path("eval/golden.jsonl")
-RESULTS = Path("eval/results.md")
+RESULTS = Path("eval/runs.md")
 TABLE_HEADER = ("\n## Retrieval (tune split, policy questions)\n\n"
                 "| Config | recall@5 | recall@10 | MRR | p95 ms | chunks | n |\n"
                 "|---|---|---|---|---|---|---|\n")
@@ -88,6 +88,8 @@ def main():
                   f"{(h['heading_path'] or '')[:40]}")
 
     text = RESULTS.read_text(encoding="utf-8") if RESULTS.exists() else "# Results\n"
+    if not text.endswith("\n"):
+        text += "\n"
     if "## Retrieval" not in text:
         text += TABLE_HEADER
     text += (f"| {args.label} | {mean(r5):.2f} | {mean(r10):.2f} | {mean(rr):.2f} "

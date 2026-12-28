@@ -70,13 +70,15 @@ CREATE TABLE IF NOT EXISTS chunk (
   chunk_id     BIGSERIAL PRIMARY KEY,
   doc_id       BIGINT REFERENCES document ON DELETE CASCADE,
   course_id    TEXT NOT NULL,
+  course_name  TEXT,                         -- copied in so keyword search can match it
   doc_type     TEXT NOT NULL,
   ord          INTEGER NOT NULL,
   heading_path TEXT,
   text         TEXT NOT NULL,
   token_count  INTEGER NOT NULL,
   embedding    VECTOR(384),
-  tsv          TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
+  tsv          TSVECTOR GENERATED ALWAYS AS
+               (to_tsvector('english', coalesce(course_name, '') || ' ' || text)) STORED,
   UNIQUE (doc_id, ord)
 );
 

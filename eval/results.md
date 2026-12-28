@@ -35,8 +35,33 @@ Prefix conclusion:
 - recall@5 equal; MRR 0.85 with prefix vs 0.89 without: about one question moving
   from rank 2 to rank 1, within noise for n=17. Keep the prefix (the model's documented usage).
 
-Reproducibility: the 250/50 repeat matched the baseline exactly (0.94 / 0.94 / 0.85).| vector only (step 10 rerun) | 0.94 | 0.94 | 0.85 | 93 | 1641 | 17 |
+
+## Retrieval, Step 10 (search modes)
+
+| Config | recall@5 | recall@10 | MRR | p95 ms | chunks | n |
+|---|---|---|---|---|---|---|
+| vector only (step 10 rerun) | 0.94 | 0.94 | 0.85 | 93 | 1641 | 17 |
 | keyword only | 0.12 | 0.18 | 0.09 | 107 | 1641 | 17 |
 | RRF hybrid | 0.41 | 0.53 | 0.29 | 111 | 1641 | 17 |
 | vector + course filter | 0.94 | 1.00 | 0.90 | 149 | 1641 | 17 |
 | RRF hybrid + course filter | 0.94 | 1.00 | 0.88 | 159 | 1641 | 17 |
+| RRF hybrid (+course name in index) | 0.82 | 1.00 | 0.68 | 149 | 1641 | 17 |
+| RRF hybrid + course filter (+course name in index) | 0.94 | 1.00 | 0.88 | 151 | 1641 | 17 |
+| vector + course filter (chunker v3) | 1.00 | 1.00 | 0.91 | 190 | 1641 | 17 |
+| RRF hybrid + course filter (chunker v3) | 1.00 | 1.00 | 0.93 | 162 | 1641 | 17 |
+| RRF hybrid (chunker v3) | 0.88 | 1.00 | 0.69 | 137 | 1641 | 17 |
+
+Step 10 conclusions:
+- Course filter is the biggest win: recall@10 0.94 -> 1.00, MRR 0.85 -> 0.90 (vector).
+- Keyword-only was poor (0.12): chunk text had no course name, and all 50 courses'
+  policies use near-identical words, so keyword search could not tell courses apart.
+- Plain RRF hybrid HURT (0.41): fusing a weak retriever with equal weight drags the
+  good one down. The PDF expected hybrid > both; not true on this corpus.
+- Adding the course name to the keyword index doubled unfiltered hybrid
+  (0.41 -> 0.82 recall@5): index the context, not just the text.
+- With the course filter, hybrid ~ vector: tune questions are mostly paraphrases.
+- Chunker v3 (merged tiny sections keep both headings) fixed P06: Carson Valley's
+  walking chunk is now "Cart Availability & Charges + Walking Policy";
+  vector + course filter 0.94 -> 1.00 recall@5, hybrid + course filter MRR 0.88 -> 0.93.
+- The tune set is now saturated (1.00) and we have tuned against it, so the holdout
+  (Step 14) is the honest test.

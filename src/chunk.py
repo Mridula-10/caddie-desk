@@ -96,18 +96,24 @@ def chunk_document(raw):
             # the heading goes INTO the text, so keyword search can see it
             chunks.append([heading, f"{heading}\n{text}"])
 
-    # merge tiny chunks into the previous one
+        # merge tiny chunks into the previous one, KEEPING both headings (v3)
     merged = []
     for heading, text in chunks:
         if merged and count_tokens(text) < MIN_TOKENS:
-            merged[-1][1] += "\n" + text
+            prev = merged[-1]
+            if heading not in prev[0]:
+                prev[0] = f"{prev[0]} + {heading}"
+            prev[1] += "\n" + text
         else:
             merged.append([heading, text])
     # a tiny FIRST chunk has no previous one: merge it into the next
     if len(merged) > 1 and count_tokens(merged[0][1]) < MIN_TOKENS:
         first = merged.pop(0)
+        if first[0] not in merged[0][0]:
+            merged[0][0] = f"{first[0]} + {merged[0][0]}"
         merged[0][1] = first[1] + "\n" + merged[0][1]
     return [(h, t, count_tokens(t)) for h, t in merged]
+
 
 def main():
     global CHUNK_TOKENS, CHUNK_OVERLAP
@@ -120,23 +126,23 @@ def main():
     with connect() as conn, conn.cursor() as cur:
         if rebuild:
             cur.execute("DELETE FROM chunk")
-        cur.execute("""SELECT d.doc_id, d.course_id, d.doc_type, d.raw_text
-                       FROM document d
-                       WHERE NOT EXISTS (SELECT 1 FROM chunk c WHERE c.doc_id = d.doc_id)
+        cur.execute("""SELECT d.doc_id, d.course_id, c.name, d.doc_type, d.raw_text
+                       FROM document d JOIN course c USING (course_id)
+                       WHERE NOT EXISTS (SELECT 1 FROM chunk ch WHERE ch.doc_id = d.doc_id)
                        ORDER BY d.doc_id""")
         docs = cur.fetchall()
         total = 0
-        for doc_id, course_id, doc_type, raw in docs:
+        for doc_id, course_id, course_name, doc_type, raw in docs:
             for ord_, (heading, text, n) in enumerate(chunk_document(raw)):
-                cur.execute("""INSERT INTO chunk (doc_id, course_id, doc_type, ord,
+                cur.execute("""INSERT INTO chunk (doc_id, course_id, course_name, doc_type, ord,
                                                   heading_path, text, token_count)
-                               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-                            (doc_id, course_id, doc_type, ord_, normalize(heading), text, n))
+                               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                            (doc_id, course_id, course_name, doc_type, ord_,
+                             normalize(heading), text, n))
                 total += 1
         conn.commit()
     print(f"chunked {len(docs)} documents into {total} chunks "
           f"(size {CHUNK_TOKENS}, overlap {CHUNK_OVERLAP})")
-
 
 if __name__ == "__main__":
     main()
