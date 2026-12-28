@@ -250,3 +250,20 @@ url fake.example). Truth: walking is encouraged, carts not required.
   (score 10.95) could lift a question over the threshold. Fixed: check sources first.
 - Limits: doesn't help if the course's own site is hacked or outdated, and doesn't stop
   the Boulder Creek page (it is on Boulder City's own website).
+
+  ## Step 12-4: full pipeline on the tune split (29 questions)
+
+| Measure | Result |
+|---|---|
+| should-refuse questions refused | 7/7 |
+| answerable questions answered (false refusals) | 22/22 (0) |
+| answers citing a gold chunk | 22/22 |
+| refusals by layer | live 3, llm 3, score 1 |
+
+- Each layer caught something: live (this Saturday / tomorrow / last month),
+  llm (head pro, designer, twilight), score (Augusta National).
+- Caution: prompt and threshold were tuned on these questions; the holdout (Step 14)
+  is the real test. "Cites a gold chunk" is not full faithfulness (P17 also cites
+  Boulder Creek's page) - checked in Step 14.
+- Latency ~2-3 s per answer, rising to ~8 s after ~15 rapid calls: most likely Groq
+  free-tier rate limiting (client waits and retries).
