@@ -8,6 +8,7 @@ Usage:  python -m src.ask Which Arizona course has the highest slope rating
 import sys
 import time
 
+from src import budget
 from src.answer import LIVE, answer
 from src.input_guard import MESSAGES, check_input
 from src.leak_guard import MSG_LEAK, leaks
@@ -16,12 +17,12 @@ from src.runlog import log_run
 from src.text_to_sql import SYSTEM_EXPLAIN, SYSTEM_SQL, answer_sql, ask_sql
 
 
-def blocked(question, reason, t0, log=True):
-    """Answer for a question stopped by the input guard (no AI call is made)."""
+def blocked(question, reason, t0, log=True, layer="input", message=None):
+    """Answer for a question stopped by a guard before any AI call is made."""
     ms = round((time.perf_counter() - t0) * 1000)
     r = {"question": question, "route": "blocked", "sql": None,
-         "columns": [], "rows": [], "answer": MESSAGES[reason],
-         "refused": True, "layer": "input", "reason": reason, "course": None,
+         "columns": [], "rows": [], "answer": message or MESSAGES[reason],
+         "refused": True, "layer": layer, "reason": reason, "course": None,
          "top_score": None, "sources": [], "retrieved": [], "dropped": [],
          "ms": {"total": ms, "all": ms}, "router_choice": "blocked"}
     if log:
@@ -41,6 +42,10 @@ def ask(question, log=True):
 
     if LIVE.search(question):
         return answer(question, log=log)            # refused by the live layer (and logged)
+
+    if not budget.take():                           # daily budget (OWASP LLM06)
+        return blocked(question, "daily limit reached", t0, log=log,
+                       layer="budget", message=budget.MSG_BUDGET)
 
     route, route_ms = route_question(question)
 
