@@ -1,4 +1,9 @@
+"""Step 5: split each document into chunks of about CHUNK_TOKENS tokens.
 
+Usage:
+    python -m src.chunk             # chunk documents that have no chunks yet
+    python -m src.chunk --rebuild   # delete ALL chunks and redo (for experiments)
+"""
 import re
 import sys
 
@@ -9,6 +14,17 @@ from src.db import connect
 
 MIN_TOKENS = 40
 _tok = AutoTokenizer.from_pretrained(EMBED_MODEL)   # the embedding model's own tokenizer
+
+# LLM text often contains typographic hyphens, dashes and spaces that LOOK normal
+# but are different characters. Turn them into plain ASCII so keyword search works.
+_CLEAN = {
+    **dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"), "-"),
+    **dict.fromkeys(map(ord, "\u00a0\u202f\u2009\u2007"), " "),
+}
+
+
+def normalize(text):
+    return text.translate(_CLEAN)
 
 
 def count_tokens(text):
@@ -73,10 +89,12 @@ def pack(sentences):
 
 
 def chunk_document(raw):
+    raw = normalize(raw)
     chunks = []
     for heading, body in split_sections(raw):
         for text in pack(split_sentences(body)):
-            chunks.append([heading, text])
+            # the heading goes INTO the text, so keyword search can see it
+            chunks.append([heading, f"{heading}\n{text}"])
 
     # merge tiny chunks into the previous one
     merged = []
@@ -108,7 +126,7 @@ def main():
                 cur.execute("""INSERT INTO chunk (doc_id, course_id, doc_type, ord,
                                                   heading_path, text, token_count)
                                VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-                            (doc_id, course_id, doc_type, ord_, heading, text, n))
+                            (doc_id, course_id, doc_type, ord_, normalize(heading), text, n))
                 total += 1
         conn.commit()
     print(f"chunked {len(docs)} documents into {total} chunks "
@@ -117,4 +135,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
