@@ -1,5 +1,8 @@
 """Steps 9-10: measure retrieval on the TUNE split's policy questions.
 
+Every run appends one row to eval/runs.md (an automatic log; never edit it by hand).
+Copy the rows you want into eval/results.md (your write-up).
+
 Usage:
     python -m eval.run_eval --mode vector --no-course --label "vector only"
     python -m eval.run_eval --mode keyword --no-course --label "keyword only"
@@ -19,7 +22,7 @@ from src.search import MODES, search
 
 GOLDEN = Path("eval/golden.jsonl")
 RESULTS = Path("eval/runs.md")
-TABLE_HEADER = ("\n## Retrieval (tune split, policy questions)\n\n"
+TABLE_HEADER = ("# Run log (written by eval/run_eval.py - do not edit)\n\n"
                 "| Config | recall@5 | recall@10 | MRR | p95 ms | chunks | n |\n"
                 "|---|---|---|---|---|---|---|\n")
 
@@ -87,11 +90,9 @@ def main():
             print(f"     got: {float(h['score']):.3f}  {h['course'][:30]} | {h['doc_type']} | "
                   f"{(h['heading_path'] or '')[:40]}")
 
-    text = RESULTS.read_text(encoding="utf-8") if RESULTS.exists() else "# Results\n"
+    text = RESULTS.read_text(encoding="utf-8") if RESULTS.exists() else TABLE_HEADER
     if not text.endswith("\n"):
         text += "\n"
-    if "## Retrieval" not in text:
-        text += TABLE_HEADER
     text += (f"| {args.label} | {mean(r5):.2f} | {mean(r10):.2f} | {mean(rr):.2f} "
              f"| {p95:.0f} | {n_chunks} | {len(qs)} |\n")
     RESULTS.write_text(text, encoding="utf-8")

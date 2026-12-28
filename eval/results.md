@@ -50,6 +50,7 @@ Prefix conclusion:
 | vector + course filter (chunker v3) | 1.00 | 1.00 | 0.91 | 190 | 1641 | 17 |
 | RRF hybrid + course filter (chunker v3) | 1.00 | 1.00 | 0.93 | 162 | 1641 | 17 |
 | RRF hybrid (chunker v3) | 0.88 | 1.00 | 0.69 | 137 | 1641 | 17 |
+| keyword only (+course name in index, v3) | 0.53 | 0.71 | 0.31 | 73 | 1641 | 17 |
 
 Step 10 conclusions:
 - Course filter is the biggest win: recall@10 0.94 -> 1.00, MRR 0.85 -> 0.90 (vector).
