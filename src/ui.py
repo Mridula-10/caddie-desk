@@ -1,15 +1,26 @@
-"""Step 15-2: Caddie Desk chat screen (Streamlit). Talks to the API from Step 15-1.
+"""Step 15-2: Caddie Desk chat screen (Streamlit).
 
-Run (with the API running in another terminal):
-    streamlit run src/ui.py
+Two ways to run:
+  * Local (default): talks to the API from Step 15-1.
+        streamlit run src/ui.py          (with the API running in another terminal)
+  * Direct (Streamlit Cloud): CADDIE_DIRECT=1 calls Caddie Desk's code in this
+    same program, because free hosting runs only one program. It keeps the
+    API's protections: 3-300 characters, max 5 questions per minute per visitor.
 """
 import html
 import os
+import sys
+import time
+from pathlib import Path
 
 import httpx
 import streamlit as st
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # so "src." imports work
+
 API = os.environ.get("CADDIE_API", "http://127.0.0.1:8000")
+DIRECT = os.environ.get("CADDIE_DIRECT") == "1"
+PER_MINUTE = 5
 
 EXAMPLES = {
     "📋 Policies": ["Is walking allowed at Carson Valley Golf Course?",
@@ -78,8 +89,64 @@ def safe_md(text):
     return (text or "").replace("$", "\\$")
 
 
+# ---------------- direct mode (Streamlit Cloud) ----------------
+@st.cache_resource(show_spinner="Starting Caddie Desk (loading the search models)...")
+def engine():
+    """Load Caddie Desk once; the models then stay ready for every visitor."""
+    from src.ask import ask
+    from src.db import connect
+    return ask, connect
+
+
+def to_response(question, r, ms):
+    """Same answer format as the API (src/api.py), so show() works unchanged."""
+    return {
+        "question": question, "answer": r["answer"] or "", "route": r["route"],
+        "refused": r["refused"], "layer": r.get("layer"),
+        "sources": [{"n": s["n"], "course": s["course"], "doc_type": s["doc_type"],
+                     "heading": s.get("heading"), "origin": s.get("origin"),
+                     "url": s.get("url")} for s in r.get("sources", [])],
+        "sql": r.get("sql"), "cached": False, "ms": ms, "conflict": bool(r.get("conflict")),
+    }
+
+
+def direct_online():
+    try:
+        _, connect = engine()
+        with connect() as conn:
+            conn.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
+
+
+def call_direct(question):
+    q = (question or "").strip()
+    if not 3 <= len(q) <= 300:
+        return {"error": "Please type a question between 3 and 300 characters."}
+    now = time.time()
+    recent = [t for t in st.session_state.get("asked_at", []) if now - t < 60]
+    if len(recent) >= PER_MINUTE:
+        return {"error": "Too many questions at once. Please wait a minute and try again."}
+    st.session_state.asked_at = recent + [now]
+
+    ask, _ = engine()
+    t0 = time.perf_counter()
+    try:
+        r = ask(q)
+    except Exception as e:
+        if type(e).__name__ == "RateLimitError":
+            return {"error": "Caddie Desk has used its free AI quota for now. "
+                             "Please try again later."}
+        return {"error": "Caddie Desk can't answer right now. Please try again later."}
+    return to_response(q, r, round((time.perf_counter() - t0) * 1000))
+
+
+# ---------------- API mode (local) ----------------
 @st.cache_data(ttl=30, show_spinner=False)
 def api_online():
+    if DIRECT:
+        return direct_online()
     try:
         return httpx.get(f"{API}/health", timeout=3).status_code == 200
     except httpx.HTTPError:
@@ -87,6 +154,8 @@ def api_online():
 
 
 def call_api(question):
+    if DIRECT:
+        return call_direct(question)
     try:
         r = httpx.post(f"{API}/ask", json={"question": question}, timeout=120)
     except httpx.HTTPError:
