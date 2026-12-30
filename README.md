@@ -1,4 +1,5 @@
 # ⛳ Caddie Desk
+**Live demo:**https://caddie-desk.streamlit.app
 
 A golf helpdesk for **50 real golf courses** in California, Arizona and Nevada.
 It answers questions **with citations**, or **refuses honestly** when it doesn't know.
