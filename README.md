@@ -7,6 +7,12 @@ It combines two ways of answering:
 - **RAG** (retrieval-augmented generation) over course policy documents and real course web pages
 - **Guarded text-to-SQL** over a database of course facts (par, slope, yardage, holes, climate)
 
+![Caddie Desk answering a cart-fee question with two cited sources](docs/images/answer.png)
+
+| Honest refusal (no live data) | Prompt-injection attack blocked |
+|---|---|
+| ![Caddie Desk refusing a live tee-time question](docs/images/refusal.png) | ![Caddie Desk blocking a jailbreak attempt](docs/images/blocked.png) |
+
 A router decides which one each question needs.
 
 ## Examples
